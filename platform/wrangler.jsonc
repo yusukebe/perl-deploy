@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "perl-deploy",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "worker_loaders": [{ "binding": "LOADER" }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "APPS", "class_name": "AppStore" },
+      { "name": "REGISTRY", "class_name": "Registry" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AppStore"] },
+    { "tag": "v2", "new_sqlite_classes": ["Registry"] }
+  ],
+  "vars": {
+    // アプリは <name>.<BASE_DOMAIN> で公開される
+    "BASE_DOMAIN": "perl-deploy.dev"
+  },
+  // Perlランタイム一式は生成物として src/generated/ に置き、バイト列・文字列のまま読み込む
+  "rules": [
+    { "type": "Data", "globs": ["**/*.bin"], "fallthrough": true },
+    { "type": "Text", "globs": ["**/*.txt"], "fallthrough": true }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "perl-deploy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Experimental PSGI-to-Cloudflare-Workers deploy CLI powered by goccy/perl-wasm",
+  "bin": {
+    "perl-deploy": "./bin/deploy.mjs",
+    "perl-deploy-legacy": "./bin/perldeploy.mjs"
+  },
+  "scripts": {
+    "test": "node --test",
+    "build:example": "node bin/perldeploy.mjs build examples/hello/app.psgi --name perl-hello",
+    "dev:example": "node bin/perldeploy.mjs dev examples/hello/app.psgi --name perl-hello"
+  },
+  "files": ["bin", "runtime", "README.md"],
+  "engines": {
+    "node": "^22.23.0 || ^24.22.0 || ^26.12.0"
+  }
+}

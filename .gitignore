@@ -1,0 +1,4 @@
+node_modules/
+# 旧CLI(perl-deploy-legacy)が作る作業ディレクトリ
+.perl-deploy/
+.DS_Store
