@@ -246,7 +246,7 @@ Usage:
   perl-deploy delete <name>... [-y]      Delete apps, including the files they wrote (-y skips the prompt)
 
 Options:
-  --name <name>   App name, which becomes part of the URL (default: the directory name)
+  -n, --name <name>  App name, which becomes part of the URL (default: the directory name)
   --cgi           CGI mode. Runs the *.cgi files as they are and keeps the files they write
   -o, --open      Open the app in the browser after deploying
                   (in a terminal, you can also press b after the deploy finishes)
@@ -261,6 +261,7 @@ Examples:
   perl-deploy app.psgi --name blog
   perl-deploy --cgi ./bbs          Deploy the CGI scripts in bbs/
   perl-deploy ~/Downloads/bbs.zip  Deploy a downloaded zip as it is
+  perl-deploy bbs.zip -n my-bbs    Deploy it under another name
   perl-deploy -Ilib -L local eg/app.psgi     Deploy eg/app.psgi with lib/ and local/ of the current directory
 
 What is sent for a PSGI app:
@@ -478,8 +479,9 @@ function parseArgs(argv) {
   // `perl-deploy app.psgi` が基本形。`perl-deploy deploy app.psgi` と書いても同じ
   if (argv[0] === "deploy") argv = argv.slice(1);
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--name") {
-      name = argv[++i];
+    if (/^(--name|-n)(=|$)/.test(argv[i])) {
+      // --name blog / --name=blog / -n blog のどれでもよい
+      name = argv[i].includes("=") ? argv[i].slice(argv[i].indexOf("=") + 1) : argv[++i];
       if (!name) throw new Error("--name requires a value");
     } else if (argv[i] === "--cgi") {
       cgi = true;
