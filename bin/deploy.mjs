@@ -6,9 +6,11 @@
 //
 //   送り先とトークンは ~/.config/perl-deploy/config.json に { "url": ..., "token": ... } で書く。
 //   環境変数 PERL_DEPLOY_URL / PERL_DEPLOY_TOKEN があればそちらが優先。
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { createInterface } from "node:readline";
+import { inflateRawSync } from "node:zlib";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const CONFIG_FILE = "perl-deploy.jsonc";
@@ -29,7 +31,7 @@ function loadConfig(root) {
   try {
     return JSON.parse(text);
   } catch (error) {
-    throw new Error(`${CONFIG_FILE} を読めません: ${error.message}`);
+    throw new Error(`Cannot read ${CONFIG_FILE}: ${error.message}`);
   }
 }
 
@@ -55,16 +57,16 @@ function collectFiles(root, entry, include = []) {
   };
   for (const target of new Set([entry, ...DEFAULT_INCLUDE, ...include])) {
     const path = resolve(root, target);
-    if (relative(root, path).startsWith("..")) throw new Error(`アプリのディレクトリの外は送れません: ${target}`);
+    if (relative(root, path).startsWith("..")) throw new Error(`Cannot include a path outside the app directory: ${target}`);
     if (!existsSync(path)) {
-      if (include.includes(target)) throw new Error(`${CONFIG_FILE} の include にある ${target} が見つかりません`);
+      if (include.includes(target)) throw new Error(`${target}, listed in "include" of ${CONFIG_FILE}, was not found`);
       continue;
     }
     if (statSync(path).isDirectory()) walk(path);
     else add(path);
   }
   if (total > MAX_BUNDLE_BYTES) {
-    throw new Error(`合計 ${(total / 1024 / 1024).toFixed(1)}MB あり、上限の ${MAX_BUNDLE_BYTES / 1024 / 1024}MB を超えています`);
+    throw new Error(`The app is ${(total / 1024 / 1024).toFixed(1)}MB, over the ${MAX_BUNDLE_BYTES / 1024 / 1024}MB limit`);
   }
   return { files, total };
 }
@@ -77,7 +79,7 @@ function loadAccount() {
   try {
     return JSON.parse(readFileSync(ACCOUNT_FILE, "utf8"));
   } catch (error) {
-    throw new Error(`${ACCOUNT_FILE} を読めません: ${error.message}`);
+    throw new Error(`Cannot read ${ACCOUNT_FILE}: ${error.message}`);
   }
 }
 
@@ -101,8 +103,8 @@ print "inc\t$_\t$INC{$_}\n" for sort keys %INC;
 function collectDependencies(root, entry, bases) {
   const include = ["-Ilib", ...bases.map((base) => `-I${base}`)];
   const result = spawnSync("perl", [...include, "-e", TRACE_SCRIPT, entry], { cwd: root, encoding: "utf8" });
-  if (result.error) return { skipped: "perl コマンドが見つかりません" };
-  if (result.status !== 0) return { skipped: `手元のPerlで ${entry} を読み込めませんでした:\n    ${result.stderr.trim().split("\n")[0]}` };
+  if (result.error) return { skipped: "the perl command was not found" };
+  if (result.status !== 0) return { skipped: `local perl could not load ${entry}:\n    ${result.stderr.trim().split("\n")[0]}` };
 
   const core = [];
   const arch = [];
@@ -171,49 +173,112 @@ function collectDirectory(root) {
   };
   walk(root);
   if (total > MAX_BUNDLE_BYTES) {
-    throw new Error(`合計 ${(total / 1024 / 1024).toFixed(1)}MB あり、上限の ${MAX_BUNDLE_BYTES / 1024 / 1024}MB を超えています`);
+    throw new Error(`The app is ${(total / 1024 / 1024).toFixed(1)}MB, over the ${MAX_BUNDLE_BYTES / 1024 / 1024}MB limit`);
   }
   return { files, total };
 }
 
-const HELP = `Perl Deploy - PerlのアプリをCloudflare Workersで動かす
+/**
+ * CGIモード用。zipファイルを展開せずに読み、中身を集める（配布されているzipをそのまま渡せるように）。
+ * 中身が1つのディレクトリにまとまっていれば、その中を根とし、ディレクトリ名を top として返す。
+ */
+function collectZip(zipPath) {
+  const zip = readFileSync(zipPath);
+  // 末尾にある「中央ディレクトリの終わり」から、ファイル一覧の場所を得る
+  let end = -1;
+  for (let i = zip.length - 22; i >= Math.max(0, zip.length - 22 - 0xffff); i--) {
+    if (zip.readUInt32LE(i) === 0x06054b50) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) throw new Error(`${zipPath} is not a zip file`);
+  const count = zip.readUInt16LE(end + 10);
+  let offset = zip.readUInt32LE(end + 16);
 
-使い方:
-  perl-deploy [app.psgi] [オプション]      PSGIアプリをデプロイする
-  perl-deploy --cgi [ディレクトリ] [オプション]  CGIスクリプトの入ったディレクトリを丸ごとデプロイする
-  perl-deploy tail [アプリ名]              リクエストとPerlのエラー・warnの出力を流し続ける
+  const entries = [];
+  let total = 0;
+  for (let n = 0; n < count; n++) {
+    if (zip.readUInt32LE(offset) !== 0x02014b50) throw new Error(`${zipPath} is corrupted`);
+    const flags = zip.readUInt16LE(offset + 8);
+    const method = zip.readUInt16LE(offset + 10);
+    const packed = zip.readUInt32LE(offset + 20);
+    const size = zip.readUInt32LE(offset + 24);
+    const nameLength = zip.readUInt16LE(offset + 28);
+    const skip = zip.readUInt16LE(offset + 30) + zip.readUInt16LE(offset + 32);
+    const local = zip.readUInt32LE(offset + 42);
+    const path = zip.toString("utf8", offset + 46, offset + 46 + nameLength).replaceAll("\\", "/");
+    offset += 46 + nameLength + skip;
 
-オプション:
-  --name <名前>   アプリ名。URLの一部になる（省略するとディレクトリ名）
-  --cgi           CGIモード。中の *.cgi をそのまま動かし、書き込んだファイルも残す
-  -I <dir>        モジュール置き場を一緒に送る（plackup -I と同じ。-Ilib とも書ける。何回でも指定できる）
-  -L <dir>        cpanm -L <dir> で入れたモジュール（<dir>/lib/perl5）を一緒に送る。-I <dir>/lib/perl5 と同じ
-                  （アプリのディレクトリに lib/ や local/ があれば、指定しなくても送る）
-  -h, --help      このヘルプを表示する
-  -v, --version   バージョンを表示する
-
-例:
-  perl-deploy                      カレントディレクトリの app.psgi をデプロイ
-  perl-deploy app.psgi --name blog
-  perl-deploy --cgi ./bbs          bbs/ の中の CGI をデプロイ
-  perl-deploy -Ilib -L local eg/app.psgi     カレントの lib/ と local/ を使って eg/app.psgi をデプロイ
-
-PSGIアプリで送られるもの:
-  指定したファイル、lib/、templates/、public/、cpanfile。
-  手元の perl でアプリを読み込み、使っているCPANモジュールも自動で一緒に送る（C拡張のものは送れない）。
-  手元での確認は plackup -Ilib app.psgi で。
-
-設定ファイル perl-deploy.jsonc（アプリのディレクトリに置く。無くてもよい）:
-  {
-    "name": "my-app",          // アプリ名
-    "include": ["data"],       // 追加で送るファイルやディレクトリ
-    "persist": true,           // Perlが書き込んだファイルを残す（PSGIアプリ用。CGIは常に残る）
-    "deps": false              // CPANモジュールの自動同梱をやめる
+    const parts = path.split("/");
+    if (path.endsWith("/")) continue; // ディレクトリ
+    if (parts.includes("..") || path.startsWith("/")) throw new Error(`${zipPath} contains an unsafe path: ${path}`);
+    if (parts.some((part) => ["__MACOSX", ".DS_Store", ".git"].includes(part))) continue;
+    if (flags & 1) throw new Error(`${zipPath} is encrypted`);
+    if (method !== 0 && method !== 8) throw new Error(`Unsupported compression method in ${zipPath}: ${path}`);
+    // 展開する前に大きさを確かめる
+    total += size;
+    if (total > MAX_BUNDLE_BYTES) throw new Error(`The unzipped files are over the ${MAX_BUNDLE_BYTES / 1024 / 1024}MB limit`);
+    entries.push({ path, method, packed, size, local });
   }
 
-送り先とトークン:
-  ~/.config/perl-deploy/config.json に { "url": "...", "token": "..." } を書く。
-  環境変数 PERL_DEPLOY_URL / PERL_DEPLOY_TOKEN があればそちらが優先。
+  const tops = new Set(entries.map((entry) => entry.path.split("/")[0]));
+  const top = tops.size === 1 && entries.every((entry) => entry.path.includes("/")) ? [...tops][0] : null;
+
+  const files = {};
+  for (const entry of entries) {
+    const start = entry.local + 30 + zip.readUInt16LE(entry.local + 26) + zip.readUInt16LE(entry.local + 28);
+    const raw = zip.subarray(start, start + entry.packed);
+    const data = entry.method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: entry.size || 1 });
+    files[top ? entry.path.slice(top.length + 1) : entry.path] = data.toString("base64");
+  }
+  return { files, total, top };
+}
+
+const HELP = `Perl Deploy - run Perl apps on Cloudflare Workers
+
+Usage:
+  perl-deploy [app.psgi] [options]       Deploy a PSGI app
+  perl-deploy --cgi [directory] [options]  Deploy a directory of CGI scripts as it is
+  perl-deploy <file.zip> [options]       Deploy a zip of CGI scripts without unzipping it (--cgi is implied)
+  perl-deploy tail [name]                Stream requests, Perl errors and warn output
+  perl-deploy list                       List your deployed apps
+  perl-deploy delete <name>... [-y]      Delete apps, including the files they wrote (-y skips the prompt)
+
+Options:
+  --name <name>   App name, which becomes part of the URL (default: the directory name)
+  --cgi           CGI mode. Runs the *.cgi files as they are and keeps the files they write
+  -o, --open      Open the app in the browser after deploying
+                  (in a terminal, you can also press b after the deploy finishes)
+  -I <dir>        Bundle a module directory (same as plackup -I; -Ilib also works; repeatable)
+  -L <dir>        Bundle modules installed with cpanm -L <dir> (<dir>/lib/perl5). Same as -I <dir>/lib/perl5
+                  (lib/ and local/ in the app directory are bundled without asking)
+  -h, --help      Show this help
+  -v, --version   Show the version
+
+Examples:
+  perl-deploy                      Deploy app.psgi in the current directory
+  perl-deploy app.psgi --name blog
+  perl-deploy --cgi ./bbs          Deploy the CGI scripts in bbs/
+  perl-deploy ~/Downloads/bbs.zip  Deploy a downloaded zip as it is
+  perl-deploy -Ilib -L local eg/app.psgi     Deploy eg/app.psgi with lib/ and local/ of the current directory
+
+What is sent for a PSGI app:
+  The file you name, lib/, templates/, public/ and cpanfile.
+  The app is loaded with your local perl, and the CPAN modules it uses are bundled too (XS modules cannot be).
+  To preview locally: plackup -Ilib app.psgi
+
+Config file perl-deploy.jsonc (optional, in the app directory):
+  {
+    "name": "my-app",          // app name
+    "include": ["data"],       // extra files and directories to send
+    "persist": true,           // keep files written by Perl (PSGI apps; CGI always keeps them)
+    "deps": false              // do not bundle CPAN modules automatically
+  }
+
+URL and token:
+  Write { "url": "...", "token": "..." } to ~/.config/perl-deploy/config.json.
+  The PERL_DEPLOY_URL / PERL_DEPLOY_TOKEN environment variables take precedence.
 `;
 
 /**
@@ -226,8 +291,8 @@ function collectModules({ dir, base, local }) {
   if (!existsSync(root) || !statSync(root).isDirectory()) {
     throw new Error(
       local
-        ? `${dir}/lib/perl5 がありません。-L には cpanm -L で指定したディレクトリを渡します（モジュール置き場そのものなら -I ${dir}）`
-        : `${dir} というディレクトリがありません`,
+        ? `${dir}/lib/perl5 does not exist. -L takes the directory you gave to cpanm -L (to add a module directory itself, use -I ${dir})`
+        : `No such directory: ${dir}`,
     );
   }
   const archname = spawnSync("perl", ["-MConfig", "-e", "print $Config{archname}"], { encoding: "utf8" }).stdout || "";
@@ -286,9 +351,9 @@ function addModules(files, include) {
     for (const [path, body] of Object.entries(found.files)) files[path] ??= body;
     total += found.total;
     bases.push(found.base);
-    console.log(`  ${displayPath(target.base)} を同梱 (${Object.keys(found.files).length}ファイル ${(found.total / 1024).toFixed(0)}KB)`);
+    console.log(`  Bundled ${displayPath(target.base)} (${Object.keys(found.files).length} files ${(found.total / 1024).toFixed(0)}KB)`);
     if (found.native.length > 0) {
-      console.warn(`! C拡張(XS)のモジュールは同梱できず、デプロイ先では使えません: ${[...new Set(found.native)].slice(0, 5).join(", ")}`);
+      console.warn(`! XS modules cannot be bundled and will not work once deployed: ${[...new Set(found.native)].slice(0, 5).join(", ")}`);
     }
   }
   return { total, bases };
@@ -313,7 +378,7 @@ async function tail({ requestedName, base, token }) {
     const response = await fetch(`${base}/__logs/${encodeURIComponent(name)}${query}`, {
       headers: { authorization: `Bearer ${token}` },
     }).catch((error) => {
-      throw new Error(`${base} に接続できません (${error.cause?.code ?? error.message})`);
+      throw new Error(`Cannot connect to ${base} (${error.cause?.code ?? error.message})`);
     });
     const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
     if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
@@ -328,7 +393,7 @@ async function tail({ requestedName, base, token }) {
   };
 
   let entries = await fetchLogs();
-  console.log(color(2, `${name} のログを表示しています（Ctrl+C で終了）`));
+  console.log(color(2, `Tailing logs of ${name} (Ctrl+C to quit)`));
   let last = 0;
   for (;;) {
     for (const entry of entries) {
@@ -341,36 +406,99 @@ async function tail({ requestedName, base, token }) {
   }
 }
 
+/** 一覧・削除用のAPIを呼ぶ。 */
+async function api(method, url, token) {
+  const response = await fetch(url, { method, headers: { authorization: `Bearer ${token}` } }).catch((error) => {
+    throw new Error(`Cannot connect to ${new URL(url).origin} (${error.cause?.code ?? error.message})`);
+  });
+  const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
+  if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+  return result;
+}
+
+/** どれくらい前かを短く表す（3m, 5h, 12d）。 */
+function ago(ms) {
+  if (!ms) return "-";
+  const minutes = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60 * 48) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / 60 / 24)}d ago`;
+}
+
+/** perl-deploy list: デプロイ済みのアプリを、新しくデプロイした順に並べる。 */
+async function list({ base, token }) {
+  const { apps } = await api("GET", `${base}/__apps`, token);
+  if (apps.length === 0) return void console.log("No apps deployed yet");
+  apps.sort((a, b) => (b.deployedAt ?? 0) - (a.deployedAt ?? 0));
+  const rows = apps.map((app) => [app.name, `v${app.version}`, ago(app.deployedAt), ago(app.lastAccessAt), String(app.hits), app.url]);
+  const head = ["NAME", "VER", "DEPLOYED", "LAST HIT", "HITS", "URL"];
+  const widths = head.map((title, i) => Math.max(title.length, ...rows.map((row) => row[i].length)));
+  const line = (cells) => cells.map((cell, i) => (i === cells.length - 1 ? cell : cell.padEnd(widths[i]))).join("  ");
+  console.log(color(2, line(head)));
+  rows.forEach((row, i) => console.log(line(row) + (apps[i].failing ? color(31, "  (failing)") : "")));
+  console.log(color(2, `\n${apps.length} apps. Delete one with: perl-deploy delete <name>`));
+}
+
+/** perl-deploy delete <name>...: アプリを消す。書き込まれたデータも消えて戻せないので、確かめてから消す。 */
+async function remove({ names, yes, base, token }) {
+  if (!yes) {
+    if (!process.stdin.isTTY) throw new Error("Refusing to delete without confirmation. Pass -y to skip the prompt");
+    const readline = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await new Promise((done) => readline.question(`Delete ${names.join(", ")}? Files and data cannot be restored. [y/N] `, done));
+    readline.close();
+    if (!/^y(es)?$/i.test(answer.trim())) return void console.log("Cancelled");
+  }
+  for (const name of names) {
+    try {
+      await api("DELETE", `${base}/__apps/${encodeURIComponent(name)}`, token);
+      console.log(`✔ Deleted ${name}`);
+    } catch (error) {
+      console.error(`✘ ${name}: ${error.message}`);
+      process.exitCode = 1;
+    }
+  }
+}
+
 function parseArgs(argv) {
   if (argv.includes("--help") || argv.includes("-h")) return { help: true };
   if (argv.includes("--version") || argv.includes("-v")) return { version: true };
   let app;
   let name;
   let cgi = false;
+  let open = false;
   const include = [];
   if (argv[0] === "tail") return { tail: true, name: argv[1] };
+  if (argv[0] === "list" || argv[0] === "ls") return { list: true };
+  if (argv[0] === "delete" || argv[0] === "rm") {
+    const names = argv.slice(1).filter((arg) => !arg.startsWith("-"));
+    if (names.length === 0) throw new Error("delete requires an app name\n  Run perl-deploy list to see your apps");
+    return { remove: true, names, yes: argv.includes("-y") || argv.includes("--yes") };
+  }
   // `perl-deploy app.psgi` が基本形。`perl-deploy deploy app.psgi` と書いても同じ
   if (argv[0] === "deploy") argv = argv.slice(1);
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--name") {
       name = argv[++i];
-      if (!name) throw new Error("--name には値が必要です");
+      if (!name) throw new Error("--name requires a value");
     } else if (argv[i] === "--cgi") {
       cgi = true;
+    } else if (argv[i] === "--open" || argv[i] === "-o") {
+      open = true;
     } else if (/^(-I|-L|--local-lib)/.test(argv[i])) {
       // -I lib / -Ilib / -L local / -Llocal / --local-lib local / --local-lib=local のどれでもよい。何回でも書ける
       const [, flag, attached] = argv[i].match(/^(-I|-L|--local-lib)=?(.*)$/);
       const dir = attached || argv[++i];
-      if (!dir) throw new Error(`${flag} にはディレクトリを指定してください`);
+      if (!dir) throw new Error(`${flag} requires a directory`);
       // -I はモジュール置き場そのもの、-L は cpanm -L の指定先（その中の lib/perl5 がモジュール置き場）
       include.push(flag === "-I" ? { dir, base: dir } : { dir, base: join(dir, "lib", "perl5"), local: true });
     } else if (!argv[i].startsWith("-")) {
       app = argv[i];
     } else {
-      throw new Error(`知らないオプションです: ${argv[i]}\n  使い方は perl-deploy --help で確認できます`);
+      throw new Error(`Unknown option: ${argv[i]}\n  Run perl-deploy --help for usage`);
     }
   }
-  return { app: app ?? (cgi ? "." : "app.psgi"), name, cgi, include };
+  return { app: app ?? (cgi ? "." : "app.psgi"), name, cgi, include, open };
 }
 
 async function main() {
@@ -380,25 +508,28 @@ async function main() {
     const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     return void console.log(manifest.version);
   }
-  const { app, name: requestedName, cgi, include } = args;
+  const { app, name: requestedName, cgi, include, open } = args;
   // 送り先とトークンは、環境変数 → ~/.config/perl-deploy/config.json → 既定値 の順で決める
   const account = loadAccount();
   const base = (process.env.PERL_DEPLOY_URL ?? account.url ?? "https://perl-deploy.dev").replace(/\/+$/, "");
   const token = process.env.PERL_DEPLOY_TOKEN ?? account.token;
-  if (!token) throw new Error(`トークンがありません。PERL_DEPLOY_TOKEN を設定するか、${ACCOUNT_FILE} に書いてください`);
+  if (!token) throw new Error(`No deploy token. Set PERL_DEPLOY_TOKEN or write it to ${ACCOUNT_FILE}`);
 
   if (args.tail) return tail({ requestedName, base, token });
-  if (cgi) return deployCgi({ app, requestedName, include, base, token, account });
+  if (args.list) return list({ base, token });
+  if (args.remove) return remove({ names: args.names, yes: args.yes, base, token });
+  // zipファイルはPSGIアプリではありえないので、--cgi を付け忘れてもCGIモードで扱う
+  if (cgi || /\.zip$/i.test(app)) return deployCgi({ app, requestedName, include, base, token, account, open });
 
   const appPath = resolve(app);
   const root = dirname(appPath);
   const entry = basename(appPath);
-  if (!existsSync(appPath)) throw new Error(`${app} が見つかりません`);
+  if (!existsSync(appPath)) throw new Error(`${app} was not found`);
   const config = loadConfig(root);
   const { files, total: appBytes } = collectFiles(root, entry, config.include);
   const native = Object.keys(files).filter((path) => NATIVE_PATTERN.test(path));
   if (native.length > 0) {
-    console.warn(`! C拡張(XS)らしいファイルがあります。デプロイ先では動きません: ${native.slice(0, 3).join(", ")}`);
+    console.warn(`! Found files that look like XS modules. They will not work once deployed: ${native.slice(0, 3).join(", ")}`);
   }
 
   let total = appBytes;
@@ -417,20 +548,20 @@ async function main() {
   if (config.deps !== false) {
     const deps = collectDependencies(root, entry, modules.bases);
     if (deps.skipped) {
-      console.warn(`! 依存モジュールを調べられなかったので、同梱していません: ${deps.skipped}`);
+      console.warn(`! Dependencies were not bundled because they could not be detected: ${deps.skipped}`);
     } else {
       for (const [path, body] of Object.entries(deps.files)) files[path] ??= body;
       total += deps.total;
       if (deps.modules.length > 0) {
         const tops = [...new Set(deps.modules.map((module) => module.split("::")[0]))];
-        console.log(`  依存モジュールを同梱: ${tops.slice(0, 8).join(", ")}${tops.length > 8 ? " ほか" : ""} (${(deps.total / 1024).toFixed(0)}KB)`);
+        console.log(`  Bundled dependencies: ${tops.slice(0, 8).join(", ")}${tops.length > 8 ? ", ..." : ""} (${(deps.total / 1024).toFixed(0)}KB)`);
       }
       if (deps.native.length > 0) {
-        console.warn(`! C拡張(XS)のモジュールは同梱できず、デプロイ先では使えません: ${deps.native.slice(0, 5).join(", ")}`);
+        console.warn(`! XS modules cannot be bundled and will not work once deployed: ${deps.native.slice(0, 5).join(", ")}`);
       }
     }
     if (total > MAX_BUNDLE_BYTES) {
-      throw new Error(`依存モジュール込みで ${(total / 1024 / 1024).toFixed(1)}MB あり、上限の ${MAX_BUNDLE_BYTES / 1024 / 1024}MB を超えています`);
+      throw new Error(`The app with its dependencies is ${(total / 1024 / 1024).toFixed(1)}MB, over the ${MAX_BUNDLE_BYTES / 1024 / 1024}MB limit`);
     }
   }
   const name =
@@ -440,54 +571,160 @@ async function main() {
       .toLowerCase()
       .replace(/[^a-z0-9-]+/g, "-");
 
-  await send({ base, token, account, name, entry, files, total, persist: !!config.persist, cgi: false, label: entry });
+  await send({ base, token, account, name, entry, files, total, persist: !!config.persist, cgi: false, label: entry, open });
 }
 
 /**
  * CGIモード。ディレクトリを丸ごと送り、中の *.cgi をそのまま動かす。
- *   perl-deploy --cgi [ディレクトリ] [--name my-bbs]
+ *   perl-deploy --cgi [ディレクトリ | zipファイル] [--name my-bbs]
  */
-async function deployCgi({ app, requestedName, include, base, token, account }) {
+async function deployCgi({ app, requestedName, include, base, token, account, open }) {
   const root = resolve(app);
-  if (!existsSync(root) || !statSync(root).isDirectory()) throw new Error(`${app} はディレクトリではありません`);
-  const config = loadConfig(root);
-  const { files, total } = collectDirectory(root);
+  if (!existsSync(root)) throw new Error(`${app} was not found`);
+  const zipped = statSync(root).isFile() && /\.zip$/i.test(root);
+  if (!zipped && !statSync(root).isDirectory()) throw new Error(`${app} is neither a directory nor a zip file`);
+  const config = zipped ? {} : loadConfig(root);
+  const collected = zipped ? collectZip(root) : collectDirectory(root);
+  const { files, total } = collected;
+  // 名前の元。zipなら中のディレクトリ名、無ければzipのファイル名
+  const source = zipped ? (collected.top ?? basename(root).replace(/\.zip$/i, "")) : basename(root);
   const scripts = Object.keys(files).filter((path) => path.endsWith(".cgi"));
-  if (scripts.length === 0) throw new Error(`${app} に .cgi ファイルがありません`);
+  if (scripts.length === 0) throw new Error(`No .cgi files in ${app}`);
   // -I / -L で指定した場所のモジュールを足す。ディレクトリの中に local/ がある場合は、丸ごと送る中にもう入っている
   const size = total + addModules(files, include).total;
-  if (size > MAX_BUNDLE_BYTES) throw new Error(`合計 ${(size / 1024 / 1024).toFixed(1)}MB あり、上限の ${MAX_BUNDLE_BYTES / 1024 / 1024}MB を超えています`);
+  if (size > MAX_BUNDLE_BYTES) throw new Error(`The app is ${(size / 1024 / 1024).toFixed(1)}MB, over the ${MAX_BUNDLE_BYTES / 1024 / 1024}MB limit`);
   const name =
     requestedName ??
     config.name ??
-    basename(root)
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, "-");
-  await send({ base, token, account, name, entry: "", files, total: size, persist: true, cgi: true, label: `${basename(root)}/ (CGI)` });
+    source.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+  const label = zipped ? `${basename(root)} (CGI)` : `${source}/ (CGI)`;
+  await send({ base, token, account, name, entry: "", files, total: size, persist: true, cgi: true, label, pages: cgiPages(files, source), open });
 }
 
-async function send({ base, token, account, name, entry, files, total, persist, cgi, label }) {
+/**
+ * CGIモードで、ブラウザで開く先の候補を返す（最初の1つが本命）。
+ * 実行できるのは「#!」で始まる .cgi だけ。設定ファイルやデータ置き場の .cgi は除く。
+ */
+function cgiPages(files, source) {
+  const text = (path) => Buffer.from(files[path], "base64").toString("latin1");
+  const denied = (path) => {
+    const dirs = path.split("/").slice(0, -1);
+    return dirs.some((_, i) => {
+      const htaccess = files[[...dirs.slice(0, i + 1), ".htaccess"].join("/")];
+      return htaccess && /deny\s+from\s+all/i.test(text(htaccess));
+    });
+  };
+  const scripts = Object.keys(files)
+    .filter((path) => path.endsWith(".cgi") && text(path).startsWith("#!") && !denied(path))
+    .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
+  // 本命: ディレクトリと同じ名前のもの（bbs/bbs.cgi）、無ければ index.cgi。管理用・設置確認用は後ろへ
+  const rank = (path) => {
+    const stem = basename(path, ".cgi");
+    if (stem === source) return 0;
+    if (stem === "index") return 1;
+    if (/^(admin|check)/.test(stem)) return 3;
+    return 2;
+  };
+  return scripts.map((path, i) => ({ path, i })).sort((a, b) => rank(a.path) - rank(b.path) || a.i - b.i).map((item) => item.path);
+}
+
+/** 送っている間、端末に進行中の印を出す。止める関数を返す。端末でなければ何も出さない。 */
+function spinner(text) {
+  if (!process.stdout.isTTY) return () => {};
+  const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+  let i = 0;
+  const draw = () => process.stdout.write(`\r\x1b[2K  ${color(36, frames[i++ % frames.length])} ${text} ${color(2, "...")}`);
+  draw();
+  const timer = setInterval(draw, 80);
+  return () => {
+    clearInterval(timer);
+    process.stdout.write("\r\x1b[2K");
+  };
+}
+
+/** 送ったファイルの一覧。直下のファイルは1つずつ、サブディレクトリは件数にまとめる。実行できるCGIには印を付ける。 */
+function listing(files, pages) {
+  const dirs = new Map();
+  const top = [];
+  for (const path of Object.keys(files).sort()) {
+    const slash = path.indexOf("/");
+    if (slash < 0) top.push(path);
+    else dirs.set(path.slice(0, slash), (dirs.get(path.slice(0, slash)) ?? 0) + 1);
+  }
+  return [
+    ...top.map((path) => (pages.includes(path) ? `     ${color("1;32", path)} ${color(2, "← executable")}` : `     ${path}`)),
+    ...[...dirs].map(([dir, count]) => color(2, `     ${dir}/ (${count} files)`)),
+  ];
+}
+
+async function send({ base, token, account, name, entry, files, total, persist, cgi, label, pages = [], open = false }) {
   const started = performance.now();
+  const stopSpinner = spinner(`Deploying ${name}`);
   const response = await fetch(`${base}/__deploy/${encodeURIComponent(name)}`, {
     method: "PUT",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ entry, files, persist, cgi }),
   }).catch((error) => {
+    stopSpinner();
     // Nodeの fetch は接続できないと "fetch failed" としか言わないので、送り先と原因を添える
-    const from = process.env.PERL_DEPLOY_URL ? "環境変数 PERL_DEPLOY_URL" : account.url ? ACCOUNT_FILE : "既定値";
-    throw new Error(`${base} に接続できません (${error.cause?.code ?? error.cause?.message ?? error.message})\n  送り先は ${from} で決まっています`);
+    const from = process.env.PERL_DEPLOY_URL ? "the PERL_DEPLOY_URL environment variable" : account.url ? ACCOUNT_FILE : "the default";
+    throw new Error(`Cannot connect to ${base} (${error.cause?.code ?? error.cause?.message ?? error.message})\n  The URL comes from ${from}`);
   });
   const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
+  stopSpinner();
   if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
 
   const seconds = ((performance.now() - started) / 1000).toFixed(2);
   const count = Object.keys(files).length;
-  console.log(`✔ ${label} をデプロイしました (v${result.version}, ${count}ファイル ${(total / 1024).toFixed(1)}KB, ${seconds}秒)`);
-  console.log(`  ${result.url}`);
+  const url = result.url + (cgi ? (pages[0] ?? "") : "");
+  // 結果は「何を・どれだけ・何秒で・どこに」。速さとURLがいちばん目立つようにする
+  console.log("");
+  console.log(`  🐪 ${color("1;32", "Deployed!")}  ${color(1, name)} ${color(2, `v${result.version}`)}`);
+  console.log(`     ${color(2, `${label} · ${count} files · ${(total / 1024).toFixed(1)}KB · in`)} ${color("1;33", `${seconds}s`)}`);
+  // CGIはどのファイルを開けばいいか分かりにくいので、送ったファイルの一覧も出す
+  if (cgi) console.log(["", ...listing(files, pages)].join("\n"));
+  console.log("");
+  console.log(`  ${color("1;36", "➜")}  ${color("1;4;36", url)}`);
+  console.log("");
   if (result.error) {
-    console.error(`\n✘ デプロイしましたが、アプリの読み込みに失敗しています:\n    ${result.error.split("\n").join("\n    ")}`);
+    console.error(`  ${color("1;31", "✘ Deployed, but the app failed to load:")}\n    ${result.error.split("\n").join("\n    ")}`);
     process.exitCode = 1;
+    return;
   }
+  if (open) openBrowser(url);
+  else await offerBrowser(url);
+}
+
+/** URLをブラウザで開く。環境変数 BROWSER があればそのコマンドを使う。 */
+function openBrowser(url) {
+  const [command, ...args] = process.env.BROWSER
+    ? [process.env.BROWSER]
+    : process.platform === "darwin"
+      ? ["open"]
+      : process.platform === "win32"
+        ? ["cmd", "/c", "start", ""]
+        : ["xdg-open"];
+  const child = spawn(command, [...args, url], { stdio: "ignore", detached: true });
+  child.on("error", (error) => console.error(`perl-deploy: could not open the browser (${error.message})`));
+  child.unref();
+}
+
+/**
+ * デプロイ後に「b でブラウザを開く」と案内し、キーを1つ待つ。b 以外のキーなら何もせず終わる。
+ * 端末で直接動かしているときだけ。スクリプトやCIから呼ばれたときは待たない。
+ */
+async function offerBrowser(url) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CI) return;
+  const hint = color(2, "  [b] open in browser  [any other key] exit");
+  process.stdout.write(hint);
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  const key = await new Promise((done) => process.stdin.once("data", (data) => done(data.toString())));
+  process.stdin.setRawMode(false);
+  process.stdin.pause();
+  // 案内の行を消して、端末に余計な行を残さない
+  process.stdout.write("\r\x1b[2K");
+  if (key.toLowerCase() === "b") openBrowser(url);
 }
 
 main().catch((error) => {

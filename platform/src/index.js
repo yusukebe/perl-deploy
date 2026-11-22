@@ -395,32 +395,32 @@ export function appUrl(requestUrl, name, baseDomain) {
 
 async function handleDeploy(request, env, name) {
   if (!env.DEPLOY_TOKEN || request.headers.get("authorization") !== `Bearer ${env.DEPLOY_TOKEN}`) {
-    return Response.json({ error: "デプロイ用トークンが違います" }, { status: 401 });
+    return Response.json({ error: "Invalid deploy token" }, { status: 401 });
   }
   if (!NAME_PATTERN.test(name) || RESERVED_NAMES.has(name)) {
-    return Response.json({ error: `使えない名前です: ${name}` }, { status: 400 });
+    return Response.json({ error: `Invalid app name: ${name}` }, { status: 400 });
   }
   const body = await request.arrayBuffer();
   if (body.byteLength > MAX_BUNDLE_BYTES) {
-    return Response.json({ error: "アプリが大きすぎます" }, { status: 413 });
+    return Response.json({ error: "The app is too large" }, { status: 413 });
   }
   let bundle;
   try {
     bundle = JSON.parse(new TextDecoder().decode(body));
   } catch {
-    return Response.json({ error: "リクエストがJSONではありません" }, { status: 400 });
+    return Response.json({ error: "The request body is not JSON" }, { status: 400 });
   }
   const { entry, files, persist, cgi } = bundle;
   if (cgi) {
     if (!files || !Object.keys(files).some((path) => path.endsWith(".cgi"))) {
-      return Response.json({ error: ".cgi ファイルが1つもありません" }, { status: 400 });
+      return Response.json({ error: "No .cgi files" }, { status: 400 });
     }
   } else if (typeof entry !== "string" || !ENTRY_PATTERN.test(entry) || typeof files?.[entry] !== "string") {
-    return Response.json({ error: "entry に指定したファイルが files にありません" }, { status: 400 });
+    return Response.json({ error: "The entry file is not in files" }, { status: 400 });
   }
   for (const [path, body] of Object.entries(files)) {
     if (typeof body !== "string" || path.startsWith("/") || path.split("/").includes("..")) {
-      return Response.json({ error: `送れないファイルです: ${path}` }, { status: 400 });
+      return Response.json({ error: `This file cannot be deployed: ${path}` }, { status: 400 });
     }
   }
   const version = await env.APPS.getByName(name).deploy({ entry: cgi ? "" : entry, files, persist, cgi });
@@ -444,7 +444,7 @@ async function handleApp(request, env, ctx, name, url, base) {
   const startedAt = Date.now();
   const store = env.APPS.getByName(name);
   const meta = await withFreshStore(() => store.hit(CODE_ID));
-  if (!meta) return new Response(`Not Found: ${name} はまだデプロイされていません\n`, { status: 404 });
+  if (!meta) return new Response(`Not Found: ${name} is not deployed\n`, { status: 404 });
 
   const forwarded = new Request(url, request);
   forwarded.headers.delete(CHECK_HEADER); // 起動チェック用のヘッダは外から使わせない
@@ -482,12 +482,12 @@ async function handleApp(request, env, ctx, name, url, base) {
 /** perl-deploy tail が1秒おきに呼ぶ。 */
 async function handleLogs(c) {
   if (!c.env.DEPLOY_TOKEN || c.req.header("authorization") !== `Bearer ${c.env.DEPLOY_TOKEN}`) {
-    return c.json({ error: "デプロイ用トークンが違います" }, 401);
+    return c.json({ error: "Invalid deploy token" }, 401);
   }
   const name = c.req.param("name");
-  if (!NAME_PATTERN.test(name)) return c.json({ error: `使えない名前です: ${name}` }, 400);
+  if (!NAME_PATTERN.test(name)) return c.json({ error: `Invalid app name: ${name}` }, 400);
   const store = c.env.APPS.getByName(name);
-  if (!(await store.meta())) return c.json({ error: `${name} はデプロイされていません` }, 404);
+  if (!(await store.meta())) return c.json({ error: `${name} is not deployed` }, 404);
   const after = c.req.query("after");
   const entries = await withFreshStore(() =>
     store.logs({ after: after === undefined ? undefined : Number(after), limit: 100, expected: CODE_ID }),
@@ -503,6 +503,43 @@ platform.get("/__diagnose/:name", async (c) => {
   if (!c.env.DEPLOY_TOKEN || c.req.header("authorization") !== `Bearer ${c.env.DEPLOY_TOKEN}`) return c.json({ error: "unauthorized" }, 401);
   return c.json(await c.env.APPS.getByName(c.req.param("name")).diagnose());
 });
+
+/** perl-deploy list / delete 用。デプロイ用トークンを持っている人だけが使える。 */
+const authorized = (c) => !!c.env.DEPLOY_TOKEN && c.req.header("authorization") === `Bearer ${c.env.DEPLOY_TOKEN}`;
+
+platform.get("/__apps", async (c) => {
+  if (!authorized(c)) return c.json({ error: "Invalid deploy token" }, 401);
+  const names = await c.env.REGISTRY.getByName("global").list();
+  const summaries = await Promise.all(names.map((name) => c.env.APPS.getByName(name).summary()));
+  const requestUrl = new URL(c.req.url);
+  const apps = names
+    .map((name, i) => ({ name, summary: summaries[i] }))
+    .filter((app) => app.summary?.version)
+    .map(({ name, summary }) => ({
+      name,
+      url: appUrl(requestUrl, name, c.env.BASE_DOMAIN),
+      version: summary.version,
+      files: summary.fileCount,
+      bytes: summary.bytes,
+      hits: summary.hits,
+      deployedAt: summary.deployedAt ?? null,
+      lastAccessAt: summary.lastAccessAt,
+      failing: !!summary.lastError,
+    }));
+  return c.json({ apps });
+});
+
+platform.delete("/__apps/:name", async (c) => {
+  if (!authorized(c)) return c.json({ error: "Invalid deploy token" }, 401);
+  const name = c.req.param("name");
+  if (!NAME_PATTERN.test(name)) return c.json({ error: `Invalid app name: ${name}` }, 400);
+  const store = c.env.APPS.getByName(name);
+  if (!(await store.meta())) return c.json({ error: `${name} is not deployed` }, 404);
+  await store.destroy();
+  await c.env.REGISTRY.getByName("global").remove(name);
+  return c.json({ deleted: name });
+});
+
 platform.route("/dashboard", dashboard);
 platform.get("/", (c) => c.text("Perl Deploy: Perl apps on Cloudflare Workers\n\n  npx perl-deploy deploy app.psgi\n"));
 platform.notFound((c) => c.text("Not Found\n", 404));
