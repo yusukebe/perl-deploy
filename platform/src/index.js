@@ -34,8 +34,19 @@ const ENTRY_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*$/;
  * lib/ のモジュールと、CLIが同梱した依存モジュール（local/lib/perl5）を use できる。
  * check が真なら、読み込めることだけ確かめて、アプリ本体は呼ばない。
  */
+// アプリから見た時刻の地域。何もしないとUTCになり、掲示板などの時刻が9時間ずれる。
+// Wasm版のCライブラリは地域に対応しておらず、環境変数 TZ を立てても localtime はUTCのまま。
+// そこでアプリを読み込む前に、Perlの localtime を「ずらした gmtime」に差し替える。
+// （C側で時刻を扱う POSIX::mktime や strftime の %Z %z には効かない）
+const TIMEZONE = { name: "JST-9", offsetSeconds: 9 * 3600 };
+const TIMEZONE_SETUP = [
+  `$ENV{TZ} ||= '${TIMEZONE.name}';`,
+  `BEGIN { *CORE::GLOBAL::localtime = sub (;$) { my $t = (@_ ? $_[0] : time) + ${TIMEZONE.offsetSeconds}; wantarray ? gmtime($t) : scalar gmtime($t) }; }`,
+].join("\n");
+
 function loaderSource(entry, check = false) {
   return [
+    TIMEZONE_SETUP,
     "chdir '/app';",
     "unshift @INC, '/app/lib', '/app/local/lib/perl5', '/app';",
     // plackup と同じく PLACK_ENV を立てる（Mojolicious などはこれを見てPSGIとして振る舞う）
@@ -129,7 +140,7 @@ function hash(text) {
 // Dynamic Worker は ID ごとにキャッシュされ、同じIDには必ず同じコードを渡す決まりになっている。
 // ランタイム一式の版（buildId）に加えて、このファイルが持つPerlソースの中身もIDに混ぜる。
 // 混ぜないと、ここを書き換えても動作中のアプリは古いソースのまま動き続ける
-const CODE_ID = `${buildId}-${hash(CGI_ADAPTER + loaderSource("x") + loaderSource("x", true))}-2`;
+const CODE_ID = `${buildId}-${hash(CGI_ADAPTER + loaderSource("x") + loaderSource("x", true))}-4`;
 
 /**
  * アプリ1つ分の Dynamic Worker を用意する。
@@ -140,7 +151,7 @@ function loadApp(env, name, version, getBundle) {
     const { entry, files, cgi, persist } = await getBundle();
     // 読み込み先は、アプリが -L で持ち込んだもの → 同梱のCGI.pmなど の順（アプリ側が持っていればそちらが優先）
     const loader = cgi
-      ? `chdir '/app';\nunshift @INC, '/app/local/lib/perl5';\npush @INC, '/app/${VENDOR_DIR}';\n${CGI_ADAPTER}`
+      ? `${TIMEZONE_SETUP}\nchdir '/app';\nunshift @INC, '/app/local/lib/perl5';\npush @INC, '/app/${VENDOR_DIR}';\n${CGI_ADAPTER}`
       : loaderSource(entry);
     // CGIは実行するまで中身を読み込まないので、起動チェックは素通しにする
     const checkLoader = cgi ? "sub { [204, [], []] };" : loaderSource(entry, true);
