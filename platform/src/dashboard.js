@@ -56,6 +56,7 @@ const STYLE = `
   td.bad { color: var(--danger); font-weight: 600; }
   pre.inline { white-space: pre-wrap; padding: 8px 12px; border-radius: 6px; }
   .badge { font-size: 11px; color: var(--danger); border: 1px solid var(--danger); border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+  .badge.guest { color: var(--muted); border-color: var(--muted); }
   button.danger {
     font: inherit; color: var(--danger); background: transparent;
     border: 1px solid var(--danger); border-radius: 6px; padding: 6px 14px; cursor: pointer;
@@ -91,9 +92,10 @@ function formatTime(ms) {
 }
 
 dashboard.get("/", async (c) => {
-  const names = await c.env.REGISTRY.getByName("global").list();
-  const summaries = await Promise.all(names.map((name) => c.env.APPS.getByName(name).summary()));
-  const apps = names.map((name, i) => ({ name, ...summaries[i] })).filter((app) => app.version);
+  const entries = await c.env.REGISTRY.getByName("global").list();
+  const summaries = await Promise.all(entries.map((entry) => c.env.APPS.getByName(entry.name).summary()));
+  const apps = entries.map((entry, i) => ({ ...entry, ...summaries[i] })).filter((app) => app.version);
+  const guests = apps.filter((app) => app.owner !== "admin").length;
   const requestUrl = new URL(c.req.url);
 
   return c.html(
@@ -101,7 +103,7 @@ dashboard.get("/", async (c) => {
       "アプリ一覧",
       html`<header>
           <h1>Perl Deploy</h1>
-          <span class="muted">デプロイ済みのアプリ ${apps.length} 件</span>
+          <span class="muted">デプロイ済みのアプリ ${apps.length} 件（うちゲスト ${guests} 件）</span>
         </header>
         <div class="panel">
           ${apps.length === 0
@@ -121,6 +123,7 @@ dashboard.get("/", async (c) => {
                   return html`<tr>
                     <td>
                       <a href="/dashboard/apps/${app.name}"><b>${app.name}</b></a>
+                      ${app.owner !== "admin" ? html`<span class="badge guest">ゲスト</span>` : ""}
                       ${app.lastError ? html`<span class="badge">エラー</span>` : ""}
                     </td>
                     <td class="mono"><a href="${url}">${url}</a></td>

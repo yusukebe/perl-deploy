@@ -7,7 +7,8 @@
 //   送り先とトークンは ~/.config/perl-deploy/config.json に { "url": ..., "token": ... } で書く。
 //   環境変数 PERL_DEPLOY_URL / PERL_DEPLOY_TOKEN があればそちらが優先。
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { inflateRawSync } from "node:zlib";
@@ -84,6 +85,23 @@ function loadAccount() {
 }
 
 // 手元のPerlでアプリを読み込み、実際に読み込まれたモジュールの一覧(%INC)と、標準ライブラリの場所を出す
+// トークンを持たない人（ゲスト）を見分けるための、端末ごとのID。最初に使ったときに作る。
+// 自分のアプリを更新・削除できる唯一の証明なので、消すと前にデプロイしたアプリを触れなくなる
+const GUEST_FILE = join(homedir(), ".config", "perl-deploy", "guest.json");
+
+function guestId() {
+  try {
+    const { id } = JSON.parse(readFileSync(GUEST_FILE, "utf8"));
+    if (/^[a-f0-9]{32}$/.test(id)) return id;
+  } catch {
+    // まだ無い
+  }
+  const id = randomBytes(16).toString("hex");
+  mkdirSync(dirname(GUEST_FILE), { recursive: true });
+  writeFileSync(GUEST_FILE, JSON.stringify({ id }, null, 2) + "\n", { mode: 0o600 });
+  return id;
+}
+
 const TRACE_SCRIPT = `
 use Config;
 $ENV{PLACK_ENV} ||= 'deployment';
@@ -235,7 +253,7 @@ function collectZip(zipPath) {
   return { files, total, top };
 }
 
-const HELP = `Perl Deploy - run Perl apps on Cloudflare Workers
+const HELP = `Perl Deploy - deploy Perl apps in seconds
 
 Usage:
   perl-deploy [app.psgi] [options]       Deploy a PSGI app
@@ -277,9 +295,10 @@ Config file perl-deploy.jsonc (optional, in the app directory):
     "deps": false              // do not bundle CPAN modules automatically
   }
 
-URL and token:
-  Write { "url": "...", "token": "..." } to ~/.config/perl-deploy/config.json.
-  The PERL_DEPLOY_URL / PERL_DEPLOY_TOKEN environment variables take precedence.
+Account:
+  No setup is needed. Without a token you deploy as a guest: up to 3 apps, which only this machine can update or delete.
+  If you have a token, write { "token": "..." } to ~/.config/perl-deploy/config.json or set PERL_DEPLOY_TOKEN.
+  PERL_DEPLOY_URL (or "url" in the same file) changes where apps are deployed.
 `;
 
 /**
@@ -377,7 +396,7 @@ async function tail({ requestedName, base, token }) {
   const fetchLogs = async (after) => {
     const query = after === undefined ? "" : `?after=${after}`;
     const response = await fetch(`${base}/__logs/${encodeURIComponent(name)}${query}`, {
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: token },
     }).catch((error) => {
       throw new Error(`Cannot connect to ${base} (${error.cause?.code ?? error.message})`);
     });
@@ -409,7 +428,7 @@ async function tail({ requestedName, base, token }) {
 
 /** 一覧・削除用のAPIを呼ぶ。 */
 async function api(method, url, token) {
-  const response = await fetch(url, { method, headers: { authorization: `Bearer ${token}` } }).catch((error) => {
+  const response = await fetch(url, { method, headers: { authorization: token } }).catch((error) => {
     throw new Error(`Cannot connect to ${new URL(url).origin} (${error.cause?.code ?? error.message})`);
   });
   const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
@@ -437,8 +456,8 @@ async function list({ base, token }) {
   const widths = head.map((title, i) => Math.max(title.length, ...rows.map((row) => row[i].length)));
   const line = (cells) => cells.map((cell, i) => (i === cells.length - 1 ? cell : cell.padEnd(widths[i]))).join("  ");
   console.log(color(2, line(head)));
-  rows.forEach((row, i) => console.log(line(row) + (apps[i].failing ? color(31, "  (failing)") : "")));
-  console.log(color(2, `\n${apps.length} apps. Delete one with: perl-deploy delete <name>`));
+  rows.forEach((row, i) => console.log(line(row) + (apps[i].guest ? color(2, "  (guest)") : "") + (apps[i].failing ? color(31, "  (failing)") : "")));
+  console.log(color(2, `\n${apps.length} ${apps.length === 1 ? "app" : "apps"}. Delete one with: perl-deploy delete <name>`));
 }
 
 /** perl-deploy delete <name>...: アプリを消す。書き込まれたデータも消えて戻せないので、確かめてから消す。 */
@@ -453,12 +472,29 @@ async function remove({ names, yes, base, token }) {
   for (const name of names) {
     try {
       await api("DELETE", `${base}/__apps/${encodeURIComponent(name)}`, token);
+      forgetOrigin(`${base} ${name}`);
       console.log(`✔ Deleted ${name}`);
     } catch (error) {
       console.error(`✘ ${name}: ${error.message}`);
       process.exitCode = 1;
     }
   }
+}
+
+/** perl-deploy delete --all-guests: ゲストのアプリをまとめて消す（開放期間が終わったあとの後片付け。管理者だけ）。 */
+async function purgeGuests({ yes, base, token }) {
+  const { apps } = await api("GET", `${base}/__apps`, token);
+  const guests = apps.filter((app) => app.guest);
+  if (guests.length === 0) return void console.log("No guest apps");
+  if (!yes) {
+    if (!process.stdin.isTTY) throw new Error("Refusing to delete without confirmation. Pass -y to skip the prompt");
+    const readline = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await new Promise((done) => readline.question(`Delete all ${guests.length} guest apps? This cannot be undone. [y/N] `, done));
+    readline.close();
+    if (!/^y(es)?$/i.test(answer.trim())) return void console.log("Cancelled");
+  }
+  const { deleted } = await api("DELETE", `${base}/__guests`, token);
+  console.log(`✔ Deleted ${deleted.length} guest apps`);
 }
 
 function parseArgs(argv) {
@@ -471,6 +507,9 @@ function parseArgs(argv) {
   const include = [];
   if (argv[0] === "tail") return { tail: true, name: argv[1] };
   if (argv[0] === "list" || argv[0] === "ls") return { list: true };
+  if ((argv[0] === "delete" || argv[0] === "rm") && argv.includes("--all-guests")) {
+    return { purge: true, yes: argv.includes("-y") || argv.includes("--yes") };
+  }
   if (argv[0] === "delete" || argv[0] === "rm") {
     const names = argv.slice(1).filter((arg) => !arg.startsWith("-"));
     if (names.length === 0) throw new Error("delete requires an app name\n  Run perl-deploy list to see your apps");
@@ -514,12 +553,14 @@ async function main() {
   // 送り先とトークンは、環境変数 → ~/.config/perl-deploy/config.json → 既定値 の順で決める
   const account = loadAccount();
   const base = (process.env.PERL_DEPLOY_URL ?? account.url ?? "https://perl-deploy.dev").replace(/\/+$/, "");
-  const token = process.env.PERL_DEPLOY_TOKEN ?? account.token;
-  if (!token) throw new Error(`No deploy token. Set PERL_DEPLOY_TOKEN or write it to ${ACCOUNT_FILE}`);
+  // トークンがあればそれを、無ければゲストとして（端末ごとのIDで）名乗る。以降 token は認証ヘッダの値そのもの
+  const secret = process.env.PERL_DEPLOY_TOKEN ?? account.token;
+  const token = secret ? `Bearer ${secret}` : `Guest ${guestId()}`;
 
   if (args.tail) return tail({ requestedName, base, token });
   if (args.list) return list({ base, token });
   if (args.remove) return remove({ names: args.names, yes: args.yes, base, token });
+  if (args.purge) return purgeGuests({ yes: args.yes, base, token });
   // zipファイルはPSGIアプリではありえないので、--cgi を付け忘れてもCGIモードで扱う
   if (cgi || /\.zip$/i.test(app)) return deployCgi({ app, requestedName, include, base, token, account, open });
 
@@ -573,7 +614,7 @@ async function main() {
       .toLowerCase()
       .replace(/[^a-z0-9-]+/g, "-");
 
-  await send({ base, token, account, name, entry, files, total, persist: !!config.persist, cgi: false, label: entry, open });
+  await send({ base, token, account, name, source: appPath, entry, files, total, persist: !!config.persist, cgi: false, label: entry, open });
 }
 
 /**
@@ -600,7 +641,7 @@ async function deployCgi({ app, requestedName, include, base, token, account, op
     config.name ??
     source.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
   const label = zipped ? `${basename(root)} (CGI)` : `${source}/ (CGI)`;
-  await send({ base, token, account, name, entry: "", files, total: size, persist: true, cgi: true, label, pages: cgiPages(files, source), open });
+  await send({ base, token, account, name, source: root, entry: "", files, total: size, persist: true, cgi: true, label, pages: cgiPages(files, source), open });
 }
 
 /**
@@ -659,12 +700,77 @@ function listing(files, pages) {
   ];
 }
 
-async function send({ base, token, account, name, entry, files, total, persist, cgi, label, pages = [], open = false }) {
+// どの名前をどこからデプロイしたかの控え（この端末の分だけ）。
+// 同じ場所から同じ名前へのデプロイは「更新」とみなし、それ以外で名前がぶつかったら確かめる
+const ORIGINS_FILE = join(homedir(), ".config", "perl-deploy", "apps.json");
+
+function loadOrigins() {
+  try {
+    return JSON.parse(readFileSync(ORIGINS_FILE, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function saveOrigin(key, source) {
+  try {
+    mkdirSync(dirname(ORIGINS_FILE), { recursive: true });
+    writeFileSync(ORIGINS_FILE, JSON.stringify({ ...loadOrigins(), [key]: source }, null, 2) + "\n");
+  } catch {
+    // 控えが書けなくてもデプロイは成功している。次回に確認が1回増えるだけ
+  }
+}
+
+/** 消したアプリの控えを捨てる（同じ名前を誰かが取り直したときに、黙って上書きしないように）。 */
+function forgetOrigin(key) {
+  const origins = loadOrigins();
+  if (!(key in origins)) return;
+  delete origins[key];
+  try {
+    writeFileSync(ORIGINS_FILE, JSON.stringify(origins, null, 2) + "\n");
+  } catch {
+    // 捨てられなくても害は小さい
+  }
+}
+
+const NAME_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
+
+/**
+ * 名前がすでに使われていて、それがこの場所からデプロイしたものでなければ、別の名前を聞く。
+ * 何も入れずにEnterなら上書きする。端末で直接動かしているときだけ聞く（スクリプトやCIでは今までどおり上書き）。
+ */
+async function chooseName({ name, source, base, token }) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CI) return name;
+  const readline = createInterface({ input: process.stdin, output: process.stdout });
+  const ask = (text) => new Promise((done) => readline.question(text, done));
+  try {
+    for (;;) {
+      let overwritable = false;
+      if (!NAME_PATTERN.test(name)) {
+        console.log(`  ${color("1;33", "!")} ${color(1, name)} cannot be used ${color(2, "(a-z, 0-9 and -, starting with a letter, up to 40)")}`);
+      } else {
+        if (loadOrigins()[`${base} ${name}`] === source) return name;
+        const existing = await api("GET", `${base}/__apps/${encodeURIComponent(name)}`, token).catch(() => null);
+        if (!existing) return name;
+        console.log(`  ${color("1;33", "!")} ${color(1, name)} is already taken ${color(2, `(v${existing.version}, deployed ${ago(existing.deployedAt)})`)}`);
+        overwritable = existing.mine !== false; // 他人のアプリは上書きできない
+      }
+      const answer = (await ask(`  ${color("1;36", "?")} Another name ${color(2, overwritable && NAME_PATTERN.test(name) ? "(Enter to overwrite)" : "")}: `)).trim();
+      if (!answer && overwritable && NAME_PATTERN.test(name)) return name;
+      if (answer) name = answer;
+    }
+  } finally {
+    readline.close();
+  }
+}
+
+async function send({ base, token, account, name, source, entry, files, total, persist, cgi, label, pages = [], open = false }) {
+  name = await chooseName({ name, source, base, token });
   const started = performance.now();
   const stopSpinner = spinner(`Deploying ${name}`);
   const response = await fetch(`${base}/__deploy/${encodeURIComponent(name)}`, {
     method: "PUT",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    headers: { authorization: token, "content-type": "application/json" },
     body: JSON.stringify({ entry, files, persist, cgi }),
   }).catch((error) => {
     stopSpinner();
@@ -676,18 +782,20 @@ async function send({ base, token, account, name, entry, files, total, persist, 
   stopSpinner();
   if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
 
+  saveOrigin(`${base} ${name}`, source);
   const seconds = ((performance.now() - started) / 1000).toFixed(2);
   const count = Object.keys(files).length;
   const url = result.url + (cgi ? (pages[0] ?? "") : "");
   // 結果は「何を・どれだけ・何秒で・どこに」。速さとURLがいちばん目立つようにする
   console.log("");
   console.log(`  🐪 ${color("1;32", "Deployed!")}  ${color(1, name)} ${color(2, `v${result.version}`)}`);
-  console.log(`     ${color(2, `${label} · ${count} files · ${(total / 1024).toFixed(1)}KB · in`)} ${color("1;33", `${seconds}s`)}`);
+  console.log(`     ${color(2, `${label} · ${count} ${count === 1 ? "file" : "files"} · ${(total / 1024).toFixed(1)}KB · in`)} ${color("1;33", `${seconds}s`)}`);
   // CGIはどのファイルを開けばいいか分かりにくいので、送ったファイルの一覧も出す
   if (cgi) console.log(["", ...listing(files, pages)].join("\n"));
   console.log("");
   console.log(`  ${color("1;36", "➜")}  ${color("1;4;36", url)}`);
   console.log("");
+  if (result.notice) console.log(`  ${color(2, result.notice)}\n`);
   if (result.error) {
     console.error(`  ${color("1;31", "✘ Deployed, but the app failed to load:")}\n    ${result.error.split("\n").join("\n    ")}`);
     process.exitCode = 1;

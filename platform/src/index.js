@@ -14,11 +14,59 @@ import runtimeJs from "./generated/runtime.txt";
 import httpJs from "./generated/http.txt";
 import bridgePl from "./generated/bridge.txt";
 import appMainJs from "./app-main.js.txt";
+import landingHtml from "./landing.html.txt";
 import buildId from "./generated/build-id.txt";
 import vendorJson from "./generated/vendor.txt";
 
 const NAME_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
-const RESERVED_NAMES = new Set(["www", "api", "admin", "deploy", "cgi-bin"]);
+const RESERVED_NAMES = new Set([
+  "www", "api", "admin", "deploy", "cgi-bin", "dashboard", "login", "auth", "account", "app", "apps",
+  "docs", "blog", "status", "support", "help", "mail", "ftp", "static", "assets", "cdn", "perl-deploy",
+]);
+// ゲストには取らせない名前（管理者は使える）。イベントや言語、関係するプロジェクトの名前をかたられないように
+const GUEST_RESERVED_NAMES = new Set([
+  "yapc", "yapc-tokyo", "yapc-japan", "yapcjapan", "yapc2026", "perl", "perl5", "perl6", "perl7", "raku", "cpan", "metacpan",
+  "plack", "psgi", "cgi", "mojolicious", "hono", "honojs", "pono", "kent", "kent-web", "kentweb",
+  "cloudflare", "workers", "yusukebe", "larry", "camel", "official",
+]);
+
+// 期間限定のゲスト開放。トークンを持たない人も、GUEST_UNTIL（wrangler.jsonc）までは自分のアプリをデプロイできる。
+// ゲストは端末ごとのID（CLIが作る）で見分け、自分のアプリだけ更新・削除できる。
+// すぐ止めたいときは GUEST_UNTIL を空にして再デプロイする
+const ADMIN = "admin";
+const GUEST_LIMITS = { perOwner: 3, total: 500 };
+const GUEST_MAX_BUNDLE_BYTES = 6 * 1024 * 1024; // base64で膨らんだJSONの大きさ（中身は約4MB）
+
+/**
+ * リクエストの送り主を決める。{ admin, owner } か、断る理由 { error, status } を返す。
+ *   Authorization: Bearer <デプロイ用トークン>  … 管理者。何でもできる
+ *   Authorization: Guest <32桁の16進数>         … ゲスト。開放期間中だけ
+ */
+async function identify(request, env) {
+  const header = request.headers.get("authorization") ?? "";
+  if (env.DEPLOY_TOKEN && header === `Bearer ${env.DEPLOY_TOKEN}`) return { admin: true, owner: ADMIN };
+  const match = header.match(/^Guest ([a-f0-9]{32})$/);
+  if (!match) return { error: "Invalid deploy token", status: 401 };
+  const until = Date.parse(env.GUEST_UNTIL ?? "");
+  if (!until) return { error: "Perl Deploy is not open to guests. A deploy token is required", status: 401 };
+  if (Date.now() >= until) {
+    return { error: `Guest deploys ended on ${guestDeadline(until)}. Thank you for trying Perl Deploy!`, status: 403 };
+  }
+  // IDそのものは保存しない（持ち主の証明に使うので、漏れると他人に操作される）
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(match[1]));
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return { admin: false, owner: `guest:${hex.slice(0, 24)}`, until };
+}
+
+/** 終了日を日本時間で表す（Dec 6 のような形）。期限は「その日の終わり」なので1秒前の日付を使う。 */
+function guestDeadline(until) {
+  return new Date(until - 1000).toLocaleDateString("en-US", { timeZone: "Asia/Tokyo", month: "short", day: "numeric" });
+}
+
+/** アプリの持ち主。持ち主の記録が無いのは、ゲスト開放より前に管理者がデプロイしたもの。 */
+async function ownerOf(env, name) {
+  return (await env.REGISTRY.getByName("global").owner(name)) ?? ADMIN;
+}
 const MAX_BUNDLE_BYTES = 16 * 1024 * 1024; // base64で膨らんだJSONの大きさ
 const APP_CPU_MS = 5000;
 const FACET = "app";
@@ -348,19 +396,49 @@ export class AppStore extends DurableObject {
 export class Registry extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS apps (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)");
+    const sql = ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS apps (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)");
+    // owner は後から足した列。NULL は管理者のもの（ゲスト開放より前からあるアプリ）
+    const columns = [...sql.exec("PRAGMA table_info(apps)")].map((row) => row.name);
+    if (!columns.includes("owner")) sql.exec("ALTER TABLE apps ADD COLUMN owner TEXT");
   }
 
-  add(name) {
-    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO apps (name, created_at) VALUES (?, ?)", name, Date.now());
+  /**
+   * 名前を確保する。すでにあれば今の持ち主を、無ければ登録して自分を返す。
+   * limits があるとき（ゲスト）は、1人あたりと全体の数を超えていたら断る。
+   * 「調べる」と「登録する」が1回の呼び出しなので、同時に来ても同じ名前が2人に渡ることはない。
+   */
+  claim(name, owner, limits) {
+    const sql = this.ctx.storage.sql;
+    const existing = [...sql.exec("SELECT owner FROM apps WHERE name = ?", name)][0];
+    if (existing) return { owner: existing.owner ?? "admin", created: false };
+    if (limits) {
+      const mine = sql.exec("SELECT COUNT(*) AS n FROM apps WHERE owner = ?", owner).one().n;
+      if (mine >= limits.perOwner) {
+        return { error: `Guests can deploy up to ${limits.perOwner} apps. Delete one with: perl-deploy delete <name>` };
+      }
+      const guests = sql.exec("SELECT COUNT(*) AS n FROM apps WHERE owner LIKE 'guest:%'").one().n;
+      if (guests >= limits.total) return { error: "Perl Deploy is full right now. Please try again later" };
+    }
+    sql.exec("INSERT INTO apps (name, created_at, owner) VALUES (?, ?, ?)", name, Date.now(), owner);
+    return { owner, created: true };
+  }
+
+  owner(name) {
+    const row = [...this.ctx.storage.sql.exec("SELECT owner FROM apps WHERE name = ?", name)][0];
+    return row ? (row.owner ?? "admin") : null;
   }
 
   remove(name) {
     this.ctx.storage.sql.exec("DELETE FROM apps WHERE name = ?", name);
   }
 
-  list() {
-    return [...this.ctx.storage.sql.exec("SELECT name FROM apps ORDER BY name")].map((row) => row.name);
+  /** 全アプリ。owner を渡すと、その人のものだけ。 */
+  list(owner) {
+    const rows = owner
+      ? this.ctx.storage.sql.exec("SELECT name, owner FROM apps WHERE owner = ? ORDER BY name", owner)
+      : this.ctx.storage.sql.exec("SELECT name, owner FROM apps ORDER BY name");
+    return [...rows].map((row) => ({ name: row.name, owner: row.owner ?? "admin" }));
   }
 }
 
@@ -405,15 +483,18 @@ export function appUrl(requestUrl, name, baseDomain) {
 }
 
 async function handleDeploy(request, env, name) {
-  if (!env.DEPLOY_TOKEN || request.headers.get("authorization") !== `Bearer ${env.DEPLOY_TOKEN}`) {
-    return Response.json({ error: "Invalid deploy token" }, { status: 401 });
-  }
+  const who = await identify(request, env);
+  if (who.error) return Response.json({ error: who.error }, { status: who.status });
   if (!NAME_PATTERN.test(name) || RESERVED_NAMES.has(name)) {
     return Response.json({ error: `Invalid app name: ${name}` }, { status: 400 });
   }
+  if (!who.admin && GUEST_RESERVED_NAMES.has(name)) {
+    return Response.json({ error: `${name} is reserved. Choose another name with --name` }, { status: 403 });
+  }
   const body = await request.arrayBuffer();
-  if (body.byteLength > MAX_BUNDLE_BYTES) {
-    return Response.json({ error: "The app is too large" }, { status: 413 });
+  if (body.byteLength > (who.admin ? MAX_BUNDLE_BYTES : GUEST_MAX_BUNDLE_BYTES)) {
+    const limit = who.admin ? "" : ` (guests can deploy up to ${Math.floor((GUEST_MAX_BUNDLE_BYTES * 3) / 4 / 1024 / 1024)}MB)`;
+    return Response.json({ error: `The app is too large${limit}` }, { status: 413 });
   }
   let bundle;
   try {
@@ -434,21 +515,33 @@ async function handleDeploy(request, env, name) {
       return Response.json({ error: `This file cannot be deployed: ${path}` }, { status: 400 });
     }
   }
+  // 名前を確保する。すでに誰かのものなら持ち主が返る。ゲストは他人の名前を上書きできない
+  const claim = await env.REGISTRY.getByName("global").claim(name, who.owner, who.admin ? null : GUEST_LIMITS);
+  if (claim.error) return Response.json({ error: claim.error }, { status: 403 });
+  if (!who.admin && claim.owner !== who.owner) {
+    return Response.json({ error: `${name} is already taken. Choose another name with --name` }, { status: 403 });
+  }
   const version = await env.APPS.getByName(name).deploy({ entry: cgi ? "" : entry, files, persist, cgi });
-  await env.REGISTRY.getByName("global").add(name);
+  const notice = who.admin
+    ? undefined
+    : `Guest deploys are open until ${guestDeadline(who.until)} (JST). All guest apps will be deleted after that.`;
 
   // 読み込めるかだけ試す（アプリ本体は呼ばない）。失敗してもデプロイは済んでいるので、エラーを添えて返す
   const store = env.APPS.getByName(name);
-  const check = await loadApp(env, name, version, () => store.bundle())
-    .getEntrypoint()
-    .fetch(new Request("https://check.invalid/", { headers: { [CHECK_HEADER]: "1" } }));
+  // 実際にリクエストを受けるのと同じ場所（書き込むアプリは Durable Object の中）で試すので、
+  // 最初の訪問者が来る前にPerlの準備が済む
+  const checkRequest = new Request("https://check.invalid/", { headers: { [CHECK_HEADER]: "1" } });
+  const check =
+    persist || cgi
+      ? await withFreshStore(() => store.fetch(checkRequest.clone()))
+      : await loadApp(env, name, version, () => store.bundle()).getEntrypoint().fetch(checkRequest);
   const error = check.headers.get("x-perl-deploy-error");
   if (error !== null) {
     const message = decodeURIComponent(error);
     await store.recordError(message);
-    return Response.json({ name, version, url: appUrl(new URL(request.url), name, env.BASE_DOMAIN), error: message });
+    return Response.json({ name, version, url: appUrl(new URL(request.url), name, env.BASE_DOMAIN), error: message, notice });
   }
-  return Response.json({ name, version, url: appUrl(new URL(request.url), name, env.BASE_DOMAIN) });
+  return Response.json({ name, version, url: appUrl(new URL(request.url), name, env.BASE_DOMAIN), notice });
 }
 
 async function handleApp(request, env, ctx, name, url, base) {
@@ -490,15 +583,26 @@ async function handleApp(request, env, ctx, name, url, base) {
   return new Response(response.body, { status: response.status, headers });
 }
 
+/**
+ * アプリ1つを操作するAPIの入口。送り主を確かめ、そのアプリを操作してよいかを見る。
+ * 続けてよければ { who, name, store, mine }、だめなら { response } を返す。
+ */
+async function access(c, { ownerOnly }) {
+  const who = await identify(c.req.raw, c.env);
+  if (who.error) return { response: c.json({ error: who.error }, who.status) };
+  const name = c.req.param("name");
+  if (!NAME_PATTERN.test(name)) return { response: c.json({ error: `Invalid app name: ${name}` }, 400) };
+  const store = c.env.APPS.getByName(name);
+  if (!(await store.meta())) return { response: c.json({ error: `${name} is not deployed` }, 404) };
+  const mine = who.admin || (await ownerOf(c.env, name)) === who.owner;
+  if (ownerOnly && !mine) return { response: c.json({ error: `${name} is not your app` }, 403) };
+  return { who, name, store, mine };
+}
+
 /** perl-deploy tail が1秒おきに呼ぶ。 */
 async function handleLogs(c) {
-  if (!c.env.DEPLOY_TOKEN || c.req.header("authorization") !== `Bearer ${c.env.DEPLOY_TOKEN}`) {
-    return c.json({ error: "Invalid deploy token" }, 401);
-  }
-  const name = c.req.param("name");
-  if (!NAME_PATTERN.test(name)) return c.json({ error: `Invalid app name: ${name}` }, 400);
-  const store = c.env.APPS.getByName(name);
-  if (!(await store.meta())) return c.json({ error: `${name} is not deployed` }, 404);
+  const { response, store } = await access(c, { ownerOnly: true });
+  if (response) return response;
   const after = c.req.query("after");
   const entries = await withFreshStore(() =>
     store.logs({ after: after === undefined ? undefined : Number(after), limit: 100, expected: CODE_ID }),
@@ -515,18 +619,17 @@ platform.get("/__diagnose/:name", async (c) => {
   return c.json(await c.env.APPS.getByName(c.req.param("name")).diagnose());
 });
 
-/** perl-deploy list / delete 用。デプロイ用トークンを持っている人だけが使える。 */
-const authorized = (c) => !!c.env.DEPLOY_TOKEN && c.req.header("authorization") === `Bearer ${c.env.DEPLOY_TOKEN}`;
-
+// perl-deploy list。管理者には全部、ゲストには自分のものだけ
 platform.get("/__apps", async (c) => {
-  if (!authorized(c)) return c.json({ error: "Invalid deploy token" }, 401);
-  const names = await c.env.REGISTRY.getByName("global").list();
-  const summaries = await Promise.all(names.map((name) => c.env.APPS.getByName(name).summary()));
+  const who = await identify(c.req.raw, c.env);
+  if (who.error) return c.json({ error: who.error }, who.status);
+  const entries = await c.env.REGISTRY.getByName("global").list(who.admin ? undefined : who.owner);
+  const summaries = await Promise.all(entries.map((entry) => c.env.APPS.getByName(entry.name).summary()));
   const requestUrl = new URL(c.req.url);
-  const apps = names
-    .map((name, i) => ({ name, summary: summaries[i] }))
+  const apps = entries
+    .map((entry, i) => ({ ...entry, summary: summaries[i] }))
     .filter((app) => app.summary?.version)
-    .map(({ name, summary }) => ({
+    .map(({ name, owner, summary }) => ({
       name,
       url: appUrl(requestUrl, name, c.env.BASE_DOMAIN),
       version: summary.version,
@@ -536,23 +639,64 @@ platform.get("/__apps", async (c) => {
       deployedAt: summary.deployedAt ?? null,
       lastAccessAt: summary.lastAccessAt,
       failing: !!summary.lastError,
+      guest: owner !== ADMIN,
     }));
   return c.json({ apps });
 });
 
+// デプロイ前に「その名前はもう使われているか、自分のものか」を確かめるためのもの
+platform.get("/__apps/:name", async (c) => {
+  const { response, name, store, mine } = await access(c, { ownerOnly: false });
+  if (response) return response;
+  const meta = await store.meta();
+  return c.json({ name, version: meta.version, deployedAt: meta.deployedAt ?? null, mine });
+});
+
 platform.delete("/__apps/:name", async (c) => {
-  if (!authorized(c)) return c.json({ error: "Invalid deploy token" }, 401);
-  const name = c.req.param("name");
-  if (!NAME_PATTERN.test(name)) return c.json({ error: `Invalid app name: ${name}` }, 400);
-  const store = c.env.APPS.getByName(name);
-  if (!(await store.meta())) return c.json({ error: `${name} is not deployed` }, 404);
+  const { response, name, store } = await access(c, { ownerOnly: true });
+  if (response) return response;
   await store.destroy();
   await c.env.REGISTRY.getByName("global").remove(name);
   return c.json({ deleted: name });
 });
 
+// 開放期間が終わったあとの後片付け。ゲストのアプリをまとめて消す（管理者だけ）
+platform.delete("/__guests", async (c) => {
+  const who = await identify(c.req.raw, c.env);
+  if (!who.admin) return c.json({ error: "Invalid deploy token" }, 401);
+  const registry = c.env.REGISTRY.getByName("global");
+  const guests = (await registry.list()).filter((entry) => entry.owner !== ADMIN);
+  for (const { name } of guests) {
+    await c.env.APPS.getByName(name).destroy();
+    await registry.remove(name);
+  }
+  return c.json({ deleted: guests.map((entry) => entry.name) });
+});
+
 platform.route("/dashboard", dashboard);
-platform.get("/", (c) => c.text("Perl Deploy: Perl apps on Cloudflare Workers\n\n  npx perl-deploy deploy app.psgi\n"));
+// トップページ。ブラウザにはHTML、curl などにはテキストで返す
+platform.get("/", (c) => {
+  const until = Date.parse(c.env.GUEST_UNTIL ?? "");
+  const open = until && Date.now() < until;
+  if (!(c.req.header("accept") ?? "").includes("text/html")) {
+    const guest = open ? `\n  Open to everyone until ${guestDeadline(until)} (JST). No sign-up.\n` : "";
+    return c.text(`Perl Deploy: deploy Perl apps in seconds\n\n  npx perl-deploy app.psgi\n${guest}`);
+  }
+  const deadline = open ? guestDeadline(until) : null;
+  const page = landingHtml
+    .replace("<!--GUEST_PILL-->", open ? `<div class="pill"><span class="long">Open to everyone until ${deadline}</span><span class="short">Open until ${deadline}</span></div>` : "")
+    .replace(
+      "<!--GUEST_NOTICE-->",
+      open
+        ? `<div class="notice"><h2>Open to everyone until ${deadline}.</h2>
+           <p>No sign-up and no token. Run the command and you have a URL. You can deploy up to <b>3 apps</b>,
+           and only your machine can update or delete them.</p>
+           <p>This is a limited-time experiment. <b>All guest apps are deleted after ${deadline} (JST).</b></p></div>`
+        : "",
+    )
+    .replace("<!--COUNTER_URL-->", c.env.COUNTER_URL ?? "");
+  return c.html(page);
+});
 platform.notFound((c) => c.text("Not Found\n", 404));
 
 export default {

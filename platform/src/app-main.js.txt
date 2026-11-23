@@ -128,12 +128,35 @@ function handleWithWarmPerl(psgi) {
   }
 }
 
+/** アプリ（とフレームワーク）を読み込むだけで、本体は呼ばない。 */
+function loadIntoWarmPerl() {
+  try {
+    perl ??= bootPerl();
+    const output = perl.evaluate(
+      `$main::_perl_deploy_app //= do {
+         my $loaded = eval $main::_perl_deploy_loader;
+         die "failed to compile app.psgi: $@" if $@;
+         die "app.psgi did not return a PSGI code reference" unless ref($loaded) eq 'CODE';
+         $loaded;
+       }; "loaded"`,
+    );
+    const lines = [output.stderr, output.stdout];
+    if (output.ok) return withLogs(new Response(null, { status: 204 }), lines);
+    perl = null; // 読み込みに失敗したPerlは使い回さない
+    return withLogs(errorResponse(output.error), lines);
+  } catch (error) {
+    perl = null;
+    throw error;
+  }
+}
+
 export default {
   async fetch(request) {
     try {
       const psgi = await toPsgi(request);
-      // デプロイ直後の起動チェックは、毎回まっさらなPerlで行う
-      if (request.headers.has("x-perl-deploy-check")) return toResponse(execute(psgi, STATIC, false, true));
+      // デプロイ直後の起動チェック。使い回すPerlにアプリを読み込ませるので、
+      // 読み込めるかの確認と、最初の訪問者を待たせないための準備を兼ねる
+      if (request.headers.has("x-perl-deploy-check")) return loadIntoWarmPerl();
       return handleWithWarmPerl(psgi);
     } catch (error) {
       return failure(error);
@@ -201,6 +224,8 @@ export class App extends DurableObject {
   async fetch(request) {
     try {
       const psgi = await toPsgi(request);
+      // デプロイ直後の起動チェック。Perlを1回動かして、標準ライブラリの展開を済ませておく
+      if (request.headers.has("x-perl-deploy-check")) return toResponse(execute(psgi, STATIC, false, true));
 
       // ここから return までは同期処理だけ。Durable Object は同時に1つの処理しか進めないので、
       // 「読む → Perlを実行 → 書く」が他のリクエストと混ざらない（flock の代わりになる）。
