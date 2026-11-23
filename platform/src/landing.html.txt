@@ -5,7 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Perl Deploy</title>
 <meta name="description" content="Deploy Perl apps in seconds. PSGI, Mojolicious, and the CGI scripts you wrote in 2001.">
+<link rel="canonical" href="https://perl-deploy.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Perl Deploy">
+<meta property="og:title" content="Perl Deploy">
+<meta property="og:description" content="Deploy Perl apps in seconds. PSGI, Mojolicious, and the CGI scripts you wrote in 2001.">
+<meta property="og:url" content="https://perl-deploy.dev/">
+<meta property="og:image" content="https://perl-deploy.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Perl Deploy as a homepage from 2001: npx perl-deploy app.psgi, You are visitor No. 000042">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Perl Deploy">
+<meta name="twitter:description" content="Deploy Perl apps in seconds. PSGI, Mojolicious, and the CGI scripts you wrote in 2001.">
+<meta name="twitter:image" content="https://perl-deploy.dev/og.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐪</text></svg>">
+<script>
+  // 見た目の切り替え（2026 / 2001）。?2001 か ?2026 を付けるとそちらで開く。描画前に決めて、ちらつかせない
+  try {
+    const query = new URLSearchParams(location.search);
+    const era = query.has("2001") ? "2001" : query.has("2026") ? "2026" : localStorage.getItem("era");
+    if (era === "2001") document.documentElement.classList.add("retro");
+  } catch {}
+</script>
 <style>
   :root {
     color-scheme: dark;
@@ -147,14 +169,109 @@
     .card pre { font-size: 10.5px; }
   }
   @media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
+
+  .right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .era {
+    font: 12px/1 var(--mono); color: var(--muted); background: transparent; border: 1px solid var(--line);
+    padding: 7px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+  }
+  .era:hover { color: var(--text); border-color: var(--muted); }
+  .retro-only { display: none; }
+
+  /* ---- 2001年のホームページ版。右上のボタンで切り替える ---- */
+  html.retro { color-scheme: light; background: #c0c0c0; }
+  html.retro body {
+    background: #c0c0c0; color: #000; font: 17px/1.5 "Times New Roman", Times, "MS PMincho", serif;
+    -webkit-font-smoothing: auto; padding: 16px 0;
+  }
+  html.retro body::before { display: none; }
+  html.retro .retro-only { display: block; }
+  html.retro main {
+    max-width: 820px; width: calc(100% - 24px); background: #fff; padding: 0 24px 28px;
+    border: 3px solid; border-color: #fff #555 #555 #fff; box-shadow: 0 0 0 2px #000;
+  }
+  html.retro a { color: #00e; text-decoration: underline; }
+  html.retro code, html.retro pre, html.retro .mono { font-family: "Courier New", Courier, monospace; }
+  html.retro nav { margin: 0 -24px; padding: 7px 10px; background: #000080; }
+  html.retro .brand { color: #fff; font: 700 15px Verdana, Geneva, sans-serif; letter-spacing: 0; }
+  html.retro .pill {
+    color: #ff0; background: none; border: 0; padding: 0; border-radius: 0; font: 700 12px Verdana, Geneva, sans-serif;
+    animation: blink 1s steps(2) infinite;
+  }
+  html.retro .era {
+    font: 12px Verdana, Geneva, sans-serif; color: #000; background: #c0c0c0; border-radius: 0; padding: 3px 8px;
+    border: 2px solid; border-color: #fff #555 #555 #fff;
+  }
+  html.retro marquee { margin-top: 14px; color: #f0f; font-weight: 700; font-size: 18px; }
+  html.retro .hero { padding: 18px 0 8px; }
+  html.retro h1 { font-size: clamp(40px, 10vw, 76px); line-height: 1.08; letter-spacing: 0; font-weight: 700; color: #f00; }
+  html.retro h1 em { background: none; color: #00f; }
+  html.retro .lead { color: #000; font-size: 19px; margin-top: 16px; }
+  html.retro .lead b { color: #f00; font-weight: 700; }
+  html.retro .cmd {
+    background: #ffc; border: 2px solid #000; border-radius: 0; box-shadow: none; margin-top: 22px;
+    font: clamp(14px, 2.6vw, 19px)/1 "Courier New", Courier, monospace;
+  }
+  html.retro .cmd .dollar { color: #000; }
+  html.retro .cmd button {
+    font: 12px Verdana, Geneva, sans-serif; color: #000; background: #c0c0c0; border-radius: 0; padding: 6px 10px;
+    border: 2px solid; border-color: #fff #555 #555 #fff;
+  }
+  html.retro .hint { color: #000; font-size: 16px; }
+  html.retro .term {
+    margin-top: 28px; background: #000; border-radius: 0; box-shadow: none;
+    border: 3px solid; border-color: #dfdfdf #555 #555 #dfdfdf;
+  }
+  html.retro .term header { background: #000080; border: 0; padding: 5px 8px; }
+  html.retro .term header i { display: none; }
+  html.retro .term header::before { content: "MS-DOS Prompt - perl-deploy"; color: #fff; font: 700 13px Verdana, Geneva, sans-serif; }
+  html.retro .term pre { color: #c0c0c0; }
+  html.retro .p { color: #c0c0c0; } html.retro .g { color: #0f0; } html.retro .y { color: #ff0; }
+  html.retro .c { color: #0ff; } html.retro .d { color: #808080; } html.retro .b { color: #fff; }
+  html.retro .caret { background: #c0c0c0; }
+  html.retro section { margin-top: 36px; padding-top: 22px; border-top: 4px ridge #bbb; }
+  html.retro h2 { font-size: clamp(24px, 4.4vw, 32px); letter-spacing: 0; color: #000080; }
+  html.retro .sub { color: #000; }
+  html.retro .grid { gap: 10px; margin-top: 18px; }
+  html.retro .card { background: #dfdfdf; border-radius: 0; border: 2px solid; border-color: #fff #555 #555 #fff; padding: 14px; }
+  html.retro .card h3 { letter-spacing: 0; color: #f00; }
+  html.retro .card p { color: #000; font-size: 16px; margin-bottom: 10px; }
+  html.retro .card pre {
+    background: #fff; color: #000; border-radius: 0; border: 2px solid; border-color: #555 #fff #fff #555;
+    scrollbar-color: auto;
+  }
+  html.retro .k { color: #00f; } html.retro .s { color: #008000; } html.retro .m { color: #808080; }
+  html.retro .never { margin-top: 16px; }
+  html.retro .never span {
+    font: 15px/1 "Courier New", Courier, monospace; background: #fff; color: #000; border: 1px solid #000; border-radius: 0;
+    text-decoration-color: #f00;
+  }
+  html.retro .notice { margin-top: 36px; background: #ff9; border: 4px double #f00; border-radius: 0; padding: 18px; }
+  html.retro .notice h2 { color: #f00; }
+  html.retro .notice p, html.retro .notice b { color: #000; }
+  html.retro footer {
+    margin-top: 36px; padding-top: 18px; border-top: 4px ridge #bbb; color: #000; font-size: 16px;
+    flex-direction: column; justify-content: center; text-align: center; gap: 10px;
+  }
+  html.retro .visitor { font: 16px "Times New Roman", Times, serif; }
+  html.retro .visitor img { border-radius: 0; }
+  @media (max-width: 560px) {
+    html.retro main { padding: 0 14px 22px; }
+    html.retro nav { margin: 0 -14px; }
+  }
+  @media (prefers-reduced-motion: reduce) { html.retro .pill { animation: none; } }
 </style>
 </head>
 <body>
 <main>
   <nav>
     <div class="brand"><span>🐪</span>Perl Deploy</div>
-    <!--GUEST_PILL-->
+    <div class="right">
+      <!--GUEST_PILL-->
+      <button class="era" id="era" type="button" title="Switch the look of this page">2001</button>
+    </div>
   </nav>
+  <marquee class="retro-only" scrollamount="6">★☆★ Welcome to Perl Deploy!! ★☆★ Sorry, this homepage is Perl only. ★☆★</marquee>
 
   <div class="hero">
     <h1>Deploy Perl.<br><em>In seconds.</em></h1>
@@ -232,9 +349,23 @@ app-&gt;start;</pre>
     <div class="visitor" id="visitor" hidden>
       You are visitor No. <img id="counter" alt="access counter" width="1" height="22">
     </div>
+    <div class="retro-only">Best viewed with Netscape Navigator 4.0 at 800×600 · Since 2026</div>
   </footer>
 </main>
 <script>
+  // 見た目の切り替え。ボタンには「行き先の年」を出す
+  const era = document.getElementById("era");
+  const root = document.documentElement;
+  const label = () => (era.textContent = root.classList.contains("retro") ? "2026" : "2001");
+  era.addEventListener("click", () => {
+    const retro = root.classList.toggle("retro");
+    try {
+      localStorage.setItem("era", retro ? "2001" : "2026");
+    } catch {}
+    label();
+  });
+  label();
+
   // コピーボタン
   const copy = document.getElementById("copy");
   copy.addEventListener("click", async () => {
