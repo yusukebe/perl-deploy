@@ -1,72 +1,96 @@
 # Perl Deploy
 
-Deploy Perl apps to Cloudflare Workers.
+Deploy Perl apps in seconds.
 
-```sh
-perl-deploy app.psgi
+```
+npx perl-deploy app.psgi
 ```
 
 ```
-✔ app.psgi をデプロイしました (v1, 2ファイル 0.4KB, 0.64秒)
-  https://perl-deploy.yusukebe.workers.dev/~my-app/
+  🐪 Deployed!  hello v1
+     app.psgi · 1 file · 0.2KB · in 1.84s
+
+  ➜  https://hello.perl-deploy.dev/
 ```
 
-Experimental. Work in progress for a lightning talk at YAPC::Tokyo 2026.
+PSGI apps, Mojolicious, and the CGI scripts you wrote in 2001. One command, one URL, nothing to set up.
 
-## What works
+https://perl-deploy.dev
 
-- **PSGI apps**: plain `app.psgi`, Mojolicious, [Pono](https://github.com/yusukebe/pono) (a Hono-like framework built on Router::Boom)
-- **CGI scripts**: `perl-deploy --cgi ./bbs` deploys a directory of old-school `*.cgi` files as is. Files the scripts write are kept. `.htaccess` with `deny from all` is honored. `CGI.pm` is provided
-- **CPAN modules** (pure Perl only): modules your app loads are collected from your local Perl automatically. `-I lib` and `-L local` (as in `plackup -I` / `cpanm -L`) add more
-- **`perl-deploy tail`**: requests, Perl errors and `warn` output
-- **Dashboard** at `/dashboard`: apps, files, recent requests, last error
+## PSGI
 
-Run `perl-deploy --help` for all options. Preview locally with `plackup -Ilib app.psgi`; Perl Deploy only deploys.
+Any file that returns a PSGI application.
 
-## How it works
-
-```
-perl-deploy (bin/deploy.mjs)  ──PUT files──▶  parent Worker (platform/)
-                                                   │  stores the files in a Durable Object per app
-                                                   ▼
-                                    Dynamic Worker per app: Perl (Wasm) + your files mounted at /app
+```perl
+# app.psgi
+my $app = sub {
+    my $env = shift;
+    return [ 200, [ 'Content-Type' => 'text/plain' ], [ "Hello, Perl!\n" ] ];
+};
 ```
 
-- Perl is [goccy/perl-wasm](https://github.com/goccy/perl-wasm) via [`@sandbox-workers/perl`](https://www.npmjs.com/package/@sandbox-workers/perl), patched at build time (`platform/scripts/prepare-runtime.mjs`)
-- Apps that do not write files run in parallel and keep a warm Perl interpreter between requests
-- Apps that write files (`--cgi`, or `"persist": true`) run inside a Durable Object, one request at a time, with a fresh interpreter per request. Written files are stored in that object's SQLite. No `flock` needed
-- CGI scripts are wrapped into a PSGI app by a small adapter in the parent Worker
+```
+npx perl-deploy app.psgi
+```
 
-## Layout
+`lib/`, `templates/`, `public/` and `cpanfile` next to the file are sent with it. The app is loaded once with your local `perl`, and the CPAN modules it uses are bundled automatically, so a Mojolicious app deploys the same way:
 
-| Path | What |
+```perl
+use Mojolicious::Lite -signatures;
+
+get '/' => sub ($c) {
+    $c->render(text => 'Hello Mojolicious!');
+};
+
+app->start;
+```
+
+Preview locally with `plackup app.psgi`, as you always have.
+
+## CGI
+
+Point it at a directory of CGI scripts, or at the zip you downloaded.
+
+```
+npx perl-deploy --cgi ./bbs
+npx perl-deploy bbs.zip
+```
+
+`*.cgi` files run as they are. Files they write (logs, counters, posts) are kept. `.htaccess` files with `deny from all` are respected.
+
+## Commands
+
+```
+perl-deploy [app.psgi]          Deploy a PSGI app
+perl-deploy --cgi [directory]   Deploy a directory of CGI scripts
+perl-deploy <file.zip>          Deploy a zip of CGI scripts
+perl-deploy list                List your apps
+perl-deploy delete <name>...    Delete apps
+perl-deploy tail [name]         Stream requests, errors and warn output
+```
+
+| Option | |
 |---|---|
-| `bin/deploy.mjs` | the `perl-deploy` CLI |
-| `platform/` | parent Worker, dashboard, runtime patches |
-| `platform/vendor/` | Perl modules shipped to CGI apps (CGI.pm 3.65). See its README for origin and license |
-| `runtime/` | PSGI bridge (Perl) and HTTP conversion shared by the Worker and tests |
-| `bin/perldeploy.mjs`, `runtime/worker-template.mjs` | the first prototype (one Worker per app), kept as `perl-deploy-legacy` |
+| `-n, --name <name>` | App name, which becomes the subdomain. Defaults to the directory name |
+| `-I <dir>` | Bundle a module directory, like `plackup -I` |
+| `-L <dir>` | Bundle modules installed with `cpanm -L <dir>` |
+| `-o, --open` | Open the app in the browser after deploying |
 
-## Development
+After a deploy, press `b` to open the app in the browser.
 
-```sh
-npm test                         # bridge and legacy CLI tests
+## Guest access
 
-cd platform
-npm install
-npm run dev                      # parent Worker on http://localhost:8787 (token: see .dev.vars)
-npm run deploy
+No sign-up and no token. You can deploy up to 3 apps, and only the machine that deployed an app can update or delete it.
 
-PERL_DEPLOY_URL=http://localhost:8787 PERL_DEPLOY_TOKEN=dev-token perl-deploy examples/hello/app.psgi
-# → http://hello.localhost:8787/
-```
+This is a limited-time experiment. Guest deploys are open until December 6, 2026 (JST), and all guest apps are deleted after that.
 
-The CLI reads the deploy target and token from `~/.config/perl-deploy/config.json` (`{ "url": ..., "token": ... }`), or from `PERL_DEPLOY_URL` / `PERL_DEPLOY_TOKEN`.
+## Limits
 
-## Known limits
+- Pure-Perl modules only. XS modules cannot be bundled.
+- Apps cannot make outbound network requests.
+- Streaming and delayed PSGI responses are not supported.
+- Times are in Japan Standard Time.
 
-- Pure-Perl modules only. No XS
-- Apps that write files handle about 6 requests per second
-- The first request on a new isolate takes 1–5 seconds
-- Request bodies up to 48 KiB
-- Deploying requires a token; there is no per-user ownership of app names yet
+## License
+
+MIT
