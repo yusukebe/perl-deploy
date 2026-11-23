@@ -15,6 +15,7 @@ import httpJs from "./generated/http.txt";
 import bridgePl from "./generated/bridge.txt";
 import appMainJs from "./app-main.js.txt";
 import landingHtml from "./landing.html.txt";
+import ogImage from "./og.png.bin";
 import buildId from "./generated/build-id.txt";
 import vendorJson from "./generated/vendor.txt";
 
@@ -71,6 +72,7 @@ const MAX_BUNDLE_BYTES = 16 * 1024 * 1024; // base64で膨らんだJSONの大き
 const APP_CPU_MS = 5000;
 const FACET = "app";
 const MAX_LOGS = 500;
+const MAX_STAT_SOCKETS = 300; // 数字を受け取る WebSocket の同時接続数
 const STALE = "perl-deploy: stale code";
 const CHECK_HEADER = "x-perl-deploy-check";
 const BASE_HEADER = "x-perl-deploy-base";
@@ -401,6 +403,8 @@ export class Registry extends DurableObject {
     // owner は後から足した列。NULL は管理者のもの（ゲスト開放より前からあるアプリ）
     const columns = [...sql.exec("PRAGMA table_info(apps)")].map((row) => row.name);
     if (!columns.includes("owner")) sql.exec("ALTER TABLE apps ADD COLUMN owner TEXT");
+    // 接続を保つための "ping" には、休眠したまま "pong" を返す
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
   /**
@@ -422,6 +426,54 @@ export class Registry extends DurableObject {
     }
     sql.exec("INSERT INTO apps (name, created_at, owner) VALUES (?, ?, ?)", name, Date.now(), owner);
     return { owner, created: true };
+  }
+
+  /** デプロイが1回成功するたびに呼ぶ。通算の回数を返し、つないでいる画面（WebSocket）にも知らせる。 */
+  countDeploy() {
+    const total = (this.ctx.storage.kv.get("deploys") ?? 0) + 1;
+    this.ctx.storage.kv.put("deploys", total);
+    const message = JSON.stringify(this.stats());
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        socket.send(message);
+      } catch {
+        // 切れた相手は放っておく
+      }
+    }
+    return total;
+  }
+
+  /**
+   * 数字を受け取り続けたい画面が開く WebSocket（/__stats/ws）。つないだ直後に今の数字を送り、以後はデプロイのたびに送る。
+   * 休眠できる形（acceptWebSocket）で受けるので、誰もデプロイしていない間は料金がかからない。
+   */
+  async fetch(request) {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+      return new Response("Expected a WebSocket\n", { status: 426 });
+    }
+    if (this.ctx.getWebSockets().length >= MAX_STAT_SOCKETS) return new Response("Too many connections\n", { status: 503 });
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1]);
+    pair[1].send(JSON.stringify(this.stats()));
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  webSocketClose(socket, code) {
+    try {
+      socket.close(code === 1005 || code === 1006 ? 1000 : code);
+    } catch {
+      // すでに閉じている
+    }
+  }
+
+  /** 公開してよい数字だけ。アプリの名前や持ち主は含めない。 */
+  stats() {
+    const sql = this.ctx.storage.sql;
+    return {
+      deploys: this.ctx.storage.kv.get("deploys") ?? 0,
+      apps: sql.exec("SELECT COUNT(*) AS n FROM apps").one().n,
+      guestApps: sql.exec("SELECT COUNT(*) AS n FROM apps WHERE owner LIKE 'guest:%'").one().n,
+    };
   }
 
   owner(name) {
@@ -522,6 +574,7 @@ async function handleDeploy(request, env, name) {
     return Response.json({ error: `${name} is already taken. Choose another name with --name` }, { status: 403 });
   }
   const version = await env.APPS.getByName(name).deploy({ entry: cgi ? "" : entry, files, persist, cgi });
+  await env.REGISTRY.getByName("global").countDeploy();
   const notice = who.admin
     ? undefined
     : `Guest deploys are open until ${guestDeadline(who.until)} (JST). All guest apps will be deleted after that.`;
@@ -619,6 +672,14 @@ platform.get("/__diagnose/:name", async (c) => {
   return c.json(await c.env.APPS.getByName(c.req.param("name")).diagnose());
 });
 
+// 通算のデプロイ回数とアプリの数。誰でも見られる（スライドの隅に出す「DEPLOYS」用）。名前などは返さない
+platform.get("/__stats", async (c) => {
+  const stats = await c.env.REGISTRY.getByName("global").stats();
+  return c.json(stats, 200, { "access-control-allow-origin": "*", "cache-control": "no-store" });
+});
+
+platform.get("/__stats/ws", (c) => c.env.REGISTRY.getByName("global").fetch(c.req.raw));
+
 // perl-deploy list。管理者には全部、ゲストには自分のものだけ
 platform.get("/__apps", async (c) => {
   const who = await identify(c.req.raw, c.env);
@@ -697,6 +758,10 @@ platform.get("/", (c) => {
     .replace("<!--COUNTER_URL-->", c.env.COUNTER_URL ?? "");
   return c.html(page);
 });
+// シェアされたときのカード画像（1200x630）。元は assets/og.html をヘッドレスChromeで撮ったもの
+platform.get("/og.png", () =>
+  new Response(ogImage, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } }),
+);
 platform.notFound((c) => c.text("Not Found\n", 404));
 
 export default {
