@@ -177,6 +177,10 @@
   }
   .era:hover { color: var(--text); border-color: var(--muted); }
   .retro-only { display: none; }
+  .navlink { font-size: 14px; color: var(--muted); }
+  .navlink:hover { color: var(--text); text-decoration: none; }
+  html.retro .navlink { color: #fff; font: 12px Verdana, Geneva, sans-serif; }
+  @media (max-width: 560px) { .navlink { display: none; } }
 
   /* ---- 2001年のホームページ版。右上のボタンで切り替える ---- */
   html.retro { color-scheme: light; background: #c0c0c0; }
@@ -268,6 +272,7 @@
     <div class="brand"><span>🐪</span>Perl Deploy</div>
     <div class="right">
       <!--GUEST_PILL-->
+      <a class="navlink" href="/docs">Docs</a>
       <button class="era" id="era" type="button" title="Switch the look of this page">2001</button>
     </div>
   </nav>
@@ -283,7 +288,7 @@
       <span class="dollar">$</span><code id="cmd">npx perl-deploy app.psgi</code>
       <button id="copy" type="button">Copy</button>
     </div>
-    <p class="hint">You get <span class="mono">https://your-app.perl-deploy.dev</span></p>
+    <p class="hint">You get <span class="mono">https://your-app.perl-deploy.dev</span> · <a href="/docs">Read the docs</a></p>
 
     <div class="term" aria-label="Demo of the perl-deploy command">
       <header><i></i><i></i><i></i></header>
@@ -345,7 +350,7 @@ app-&gt;start;</pre>
   <!--GUEST_NOTICE-->
 
   <footer>
-    <div>Perl 5.44 · Built with <a href="https://hono.dev">Hono</a></div>
+    <div><a href="/docs">Docs</a><!--INTERNALS_LINK--> · Perl 5.44 · Built with <a href="https://hono.dev">Hono</a></div>
     <div class="visitor" id="visitor" hidden>
       You are visitor No. <img id="counter" alt="access counter" width="1" height="22">
     </div>

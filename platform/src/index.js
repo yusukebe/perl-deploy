@@ -8,6 +8,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
 import { dashboard } from "./dashboard.js";
+import { docsPage, internalsPage } from "./pages.js";
 import engineWasm from "./generated/engine.wasm.bin";
 import stdlib from "./generated/stdlib.bin";
 import runtimeJs from "./generated/runtime.txt";
@@ -29,6 +30,8 @@ const GUEST_RESERVED_NAMES = new Set([
   "yapc", "yapc-tokyo", "yapc-japan", "yapcjapan", "yapc2026", "perl", "perl5", "perl6", "perl7", "raku", "cpan", "metacpan",
   "plack", "psgi", "cgi", "mojolicious", "hono", "honojs", "pono", "kent", "kent-web", "kentweb",
   "cloudflare", "workers", "yusukebe", "larry", "camel", "official",
+  // サイトやREADME、発表で例として出している名前。そのURLを開いた人が、他人のアプリに行き着かないように
+  "your-app", "yourapp", "my-app", "myapp", "hello", "counter", "bbs", "example",
 ]);
 
 // 期間限定のゲスト開放。トークンを持たない人も、GUEST_UNTIL（wrangler.jsonc）までは自分のアプリをデプロイできる。
@@ -755,9 +758,18 @@ platform.get("/", (c) => {
            <p>This is a limited-time experiment. <b>All guest apps are deleted after ${deadline} (JST).</b></p></div>`
         : "",
     )
-    .replace("<!--COUNTER_URL-->", c.env.COUNTER_URL ?? "");
+    .replace("<!--COUNTER_URL-->", c.env.COUNTER_URL ?? "")
+    .replaceAll("<!--INTERNALS_LINK-->", c.env.SHOW_INTERNALS ? ' · <a href="/how-it-works">How it works</a>' : "");
   return c.html(page);
 });
+// 使い方のページ
+platform.get("/docs", (c) => {
+  const until = Date.parse(c.env.GUEST_UNTIL ?? "");
+  const deadline = until && Date.now() < until ? guestDeadline(until) : null;
+  return c.html(docsPage({ deadline, internals: !!c.env.SHOW_INTERNALS }));
+});
+// 仕組みのページ。何の上で動いているかを明かすので、SHOW_INTERNALS（wrangler.jsonc）を立てるまでは無いものとして扱う
+platform.get("/how-it-works", (c) => (c.env.SHOW_INTERNALS ? c.html(internalsPage()) : c.notFound()));
 // シェアされたときのカード画像（1200x630）。元は assets/og.html をヘッドレスChromeで撮ったもの
 platform.get("/og.png", () =>
   new Response(ogImage, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } }),

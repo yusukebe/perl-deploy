@@ -30,7 +30,10 @@
     "GUEST_UNTIL": "2026-12-06T15:00:00Z",
     // トップページの下に出す訪問者カウンタ（Perl Deploy で動いている Kent Web の DREAM COUNTER）。空にすると出さない。
     // id は data/<id>.dat、fig は桁数、gif は画像フォルダ gif<番号>（配布物に入っているのは gif1 だけ）
-    "COUNTER_URL": "https://dream.perl-deploy.dev/dream.cgi?id=index&fig=6&gif=1"
+    "COUNTER_URL": "https://dream.perl-deploy.dev/dream.cgi?id=index&fig=6&gif=1",
+    // 「仕組み」のページ（/how-it-works）を出すかどうか。何の上で動いているかを明かすページなので、
+    // LTが終わるまでは空のまま。出すときは "1" にして再デプロイする
+    "SHOW_INTERNALS": ""
   },
   // Perlランタイム一式は生成物として src/generated/ に置き、バイト列・文字列のまま読み込む
   "rules": [
