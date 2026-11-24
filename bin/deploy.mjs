@@ -261,7 +261,8 @@ Usage:
   perl-deploy <file.zip> [options]       Deploy a zip of CGI scripts without unzipping it (--cgi is implied)
   perl-deploy tail [name]                Stream requests, Perl errors and warn output
   perl-deploy list                       List your deployed apps
-  perl-deploy delete <name>... [-y]      Delete apps, including the files they wrote (-y skips the prompt)
+  perl-deploy delete [name]... [-y]      Delete apps, including the files they wrote (-y skips the prompt)
+                                         Without a name, pick the apps from a list
 
 Options:
   -n, --name <name>  App name, which becomes part of the URL (default: the directory name)
@@ -380,6 +381,9 @@ function addModules(files, include) {
 }
 
 const color = (code, text) => (process.stdout.isTTY ? `\x1b[${code}m${text}\x1b[0m` : text);
+// 成否の印。✔ や ✘（装飾記号の一群）は、端末のフォントによっては「4」などの別の字に化けるので使わない
+const OK = color(32, "√");
+const NG = color(31, "×");
 
 /**
  * デプロイ済みアプリへのリクエストとPerlのエラー・出力を流し続ける。
@@ -457,7 +461,7 @@ async function list({ base, token }) {
   const line = (cells) => cells.map((cell, i) => (i === cells.length - 1 ? cell : cell.padEnd(widths[i]))).join("  ");
   console.log(color(2, line(head)));
   rows.forEach((row, i) => console.log(line(row) + (apps[i].guest ? color(2, "  (guest)") : "") + (apps[i].failing ? color(31, "  (failing)") : "")));
-  console.log(color(2, `\n${apps.length} ${apps.length === 1 ? "app" : "apps"}. Delete one with: perl-deploy delete <name>`));
+  console.log(color(2, `\n${apps.length} ${apps.length === 1 ? "app" : "apps"}. Delete with: perl-deploy delete`));
 }
 
 /** perl-deploy delete <name>...: アプリを消す。書き込まれたデータも消えて戻せないので、確かめてから消す。 */
@@ -473,12 +477,79 @@ async function remove({ names, yes, base, token }) {
     try {
       await api("DELETE", `${base}/__apps/${encodeURIComponent(name)}`, token);
       forgetOrigin(`${base} ${name}`);
-      console.log(`✔ Deleted ${name}`);
+      console.log(`${OK} Deleted ${name}`);
     } catch (error) {
-      console.error(`✘ ${name}: ${error.message}`);
+      console.error(`${NG} ${name}: ${error.message}`);
       process.exitCode = 1;
     }
   }
+}
+
+/**
+ * perl-deploy delete（名前なし）: 一覧から、消すアプリを選ぶ。
+ * ↑↓ で動き、スペースで印を付け（a で全部）、Enter で決める。q か Esc でやめる。
+ * 戻り値は選んだ名前の配列。やめたときは null。
+ */
+async function pickApps({ base, token }) {
+  const out = process.stdout;
+  if (!process.stdin.isTTY || !out.isTTY) throw new Error("delete requires an app name\n  Run perl-deploy list to see your apps");
+  const { apps } = await api("GET", `${base}/__apps`, token);
+  if (apps.length === 0) {
+    console.log("No apps deployed yet");
+    return null;
+  }
+  apps.sort((a, b) => (b.deployedAt ?? 0) - (a.deployedAt ?? 0));
+  const cells = apps.map((app) => [app.name, `v${app.version}`, ago(app.deployedAt), `${app.hits} hits`]);
+  const widths = [0, 1, 2].map((i) => Math.max(...cells.map((row) => row[i].length)));
+  const rows = cells.map(
+    (row, i) => `${row[0].padEnd(widths[0])}  ` + color(2, `${row[1].padEnd(widths[1])}  ${row[2].padEnd(widths[2])}  ${row[3]}${apps[i].guest ? "  (guest)" : ""}`),
+  );
+
+  const picked = new Set();
+  const height = Math.max(3, Math.min(apps.length, (out.rows || 24) - 4)); // 画面に収まらないぶんは送って見せる
+  let cursor = 0;
+  let top = 0;
+  let drawn = 0;
+  const draw = () => {
+    if (cursor < top) top = cursor;
+    if (cursor >= top + height) top = cursor - height + 1;
+    const lines = [color(1, "Select apps to delete")];
+    for (let i = top; i < Math.min(apps.length, top + height); i++) {
+      const mark = picked.has(i) ? color(31, "◉") : color(2, "◯");
+      lines.push(`${i === cursor ? color(36, ">") : " "} ${mark} ${rows[i]}`);
+    }
+    const range = apps.length > height ? ` · ${top + 1}-${top + height} of ${apps.length}` : "";
+    lines.push(color(2, `  ${picked.size} selected${range} · space: select · a: all · enter: delete · q: cancel`));
+    if (drawn) out.write(`\x1b[${drawn}A`);
+    out.write(lines.map((line) => `\r\x1b[2K${line}\n`).join(""));
+    drawn = lines.length;
+  };
+
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  out.write("\x1b[?25l"); // 選んでいる間はカーソルを隠す
+  const chosen = await new Promise((done) => {
+    const onKey = (data) => {
+      const key = data.toString();
+      if (key === "\x1b[A" || key === "k") cursor = (cursor - 1 + apps.length) % apps.length;
+      else if (key === "\x1b[B" || key === "j") cursor = (cursor + 1) % apps.length;
+      else if (key === " ") picked.has(cursor) ? picked.delete(cursor) : picked.add(cursor);
+      else if (key === "a") picked.size === apps.length ? picked.clear() : apps.forEach((_, i) => picked.add(i));
+      else if (key === "\r" || key === "\n") return finish([...picked].sort((a, b) => a - b).map((i) => apps[i].name));
+      else if (key === "q" || key === "\x1b" || key === "\x03") return finish(null);
+      draw();
+    };
+    const finish = (value) => {
+      process.stdin.off("data", onKey);
+      done(value);
+    };
+    process.stdin.on("data", onKey);
+    draw();
+  });
+  process.stdin.setRawMode(false);
+  process.stdin.pause();
+  out.write(`\x1b[${drawn}A\x1b[J\x1b[?25h`); // 一覧を消して、カーソルを戻す
+  return chosen;
 }
 
 /** perl-deploy delete --all-guests: ゲストのアプリをまとめて消す（開放期間が終わったあとの後片付け。管理者だけ）。 */
@@ -494,7 +565,7 @@ async function purgeGuests({ yes, base, token }) {
     if (!/^y(es)?$/i.test(answer.trim())) return void console.log("Cancelled");
   }
   const { deleted } = await api("DELETE", `${base}/__guests`, token);
-  console.log(`✔ Deleted ${deleted.length} guest apps`);
+  console.log(`${OK} Deleted ${deleted.length} guest apps`);
 }
 
 function parseArgs(argv) {
@@ -512,7 +583,6 @@ function parseArgs(argv) {
   }
   if (argv[0] === "delete" || argv[0] === "rm") {
     const names = argv.slice(1).filter((arg) => !arg.startsWith("-"));
-    if (names.length === 0) throw new Error("delete requires an app name\n  Run perl-deploy list to see your apps");
     return { remove: true, names, yes: argv.includes("-y") || argv.includes("--yes") };
   }
   // `perl-deploy app.psgi` が基本形。`perl-deploy deploy app.psgi` と書いても同じ
@@ -559,7 +629,14 @@ async function main() {
 
   if (args.tail) return tail({ requestedName, base, token });
   if (args.list) return list({ base, token });
-  if (args.remove) return remove({ names: args.names, yes: args.yes, base, token });
+  if (args.remove) {
+    if (args.names.length > 0) return remove({ names: args.names, yes: args.yes, base, token });
+    // 名前が無ければ一覧から選ぶ。選んだあとも、消す前に必ず確かめる
+    const names = await pickApps({ base, token });
+    if (!names) return void console.log("Cancelled");
+    if (names.length === 0) return void console.log("Nothing selected");
+    return remove({ names, yes: false, base, token });
+  }
   if (args.purge) return purgeGuests({ yes: args.yes, base, token });
   // zipファイルはPSGIアプリではありえないので、--cgi を付け忘れてもCGIモードで扱う
   if (cgi || /\.zip$/i.test(app)) return deployCgi({ app, requestedName, include, base, token, account, open });
@@ -797,7 +874,7 @@ async function send({ base, token, account, name, source, entry, files, total, p
   console.log("");
   if (result.notice) console.log(`  ${color(2, result.notice)}\n`);
   if (result.error) {
-    console.error(`  ${color("1;31", "✘ Deployed, but the app failed to load:")}\n    ${result.error.split("\n").join("\n    ")}`);
+    console.error(`  ${color("1;31", "× Deployed, but the app failed to load:")}\n    ${result.error.split("\n").join("\n    ")}`);
     process.exitCode = 1;
     return;
   }

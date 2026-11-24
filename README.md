@@ -65,7 +65,7 @@ perl-deploy [app.psgi]          Deploy a PSGI app
 perl-deploy --cgi [directory]   Deploy a directory of CGI scripts
 perl-deploy <file.zip>          Deploy a zip of CGI scripts
 perl-deploy list                List your apps
-perl-deploy delete <name>...    Delete apps
+perl-deploy delete [name]...    Delete apps. Without a name, pick them from a list
 perl-deploy tail [name]         Stream requests, errors and warn output
 ```
 
