@@ -29,8 +29,9 @@
     // 2026-12-06 いっぱい（日本時間）= YAPC::Tokyo 2026 のLTの1週間後
     "GUEST_UNTIL": "2026-12-06T15:00:00Z",
     // トップページの下に出す訪問者カウンタ（Perl Deploy で動いている Kent Web の DREAM COUNTER）。空にすると出さない。
+    // アプリ名は __visitor。「__」で始まる名前はサイト自身が使うもので、消すのも上書きも強制の指定が要る
     // id は data/<id>.dat、fig は桁数、gif は画像フォルダ gif<番号>（配布物に入っているのは gif1 だけ）
-    "COUNTER_URL": "https://dream.perl-deploy.dev/dream.cgi?id=index&fig=6&gif=1",
+    "COUNTER_URL": "https://perl-deploy.dev/~__visitor/dream.cgi?id=index&fig=6&gif=1",
     // 「仕組み」のページ（/how-it-works）を出すかどうか。何の上で動いているかを明かすページなので、
     // LTが終わるまでは空のまま。出すときは "1" にして再デプロイする
     "SHOW_INTERNALS": ""

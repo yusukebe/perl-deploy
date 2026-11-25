@@ -262,17 +262,18 @@ app-&gt;start;</pre>
 
      <span class="s">admin.cgi</span> <span class="m">← executable</span>
      <span class="s">bbs.cgi</span> <span class="m">← executable</span>
-     index.html
+     <span class="u">index.html</span> <span class="m">← top page</span>
      <span class="m">data/ (3 files)</span>
 
-  <span class="u">➜  https://bbs.perl-deploy.dev/bbs.cgi</span></pre>
+  <span class="u">➜  https://bbs.perl-deploy.dev/</span></pre>
   <ul>
     <li><b>No chmod.</b> Every <code>*.cgi</code> file that starts with <code>#!</code> runs. The path after <code>#!</code> does not matter.</li>
     <li><b>Written files are kept.</b> Counters, logs and posts are still there on the next request.</li>
     <li><b>No file locking needed.</b> Requests to one app run one at a time, so two visitors never write the same file at once.</li>
     <li><b><code>.htaccess</code> is respected</b> when it says <code>deny from all</code>. Data directories stay private.</li>
     <li><b><code>CGI.pm</code> is there</b>, for the scripts that expect it.</li>
-    <li>Other files (HTML, images, CSS) are served as static files.</li>
+    <li>Other files (HTML, images, CSS) are served as static files. When there is an <code>index.html</code>, that is the
+        page the command opens; otherwise it opens the main script.</li>
   </ul>
 
   <h2 id="names">Names and URLs</h2>

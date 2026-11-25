@@ -21,6 +21,12 @@ import buildId from "./generated/build-id.txt";
 import vendorJson from "./generated/vendor.txt";
 
 const NAME_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
+// 「__」で始まる名前は、サイト自身が使うアプリ（トップページのカウンタ __visitor など）のためのもの。
+// ふつうの名前には「_」が使えないので、誰のアプリともぶつからない。管理者だけがデプロイでき、
+// 削除も上書きも強制の指定が無ければ断り、perl-deploy list にも --all を付けないと出ない
+const SYSTEM_NAME_PATTERN = /^__[a-z][a-z0-9-]{0,37}$/;
+const isSystemName = (name) => SYSTEM_NAME_PATTERN.test(name);
+const isValidName = (name) => NAME_PATTERN.test(name) || isSystemName(name);
 const RESERVED_NAMES = new Set([
   "www", "api", "admin", "deploy", "cgi-bin", "dashboard", "login", "auth", "account", "app", "apps",
   "docs", "blog", "status", "support", "help", "mail", "ftp", "static", "assets", "cdn", "perl-deploy",
@@ -516,11 +522,11 @@ export function resolveApp(url, baseDomain) {
   for (const suffix of ["." + baseDomain, ".localhost"]) {
     if (host.endsWith(suffix)) {
       const name = host.slice(0, -suffix.length);
-      if (NAME_PATTERN.test(name)) return { name, url, base: "" };
+      if (isValidName(name)) return { name, url, base: "" };
     }
   }
   const match = url.pathname.match(/^\/~([^/]+)(\/.*)?$/);
-  if (match && NAME_PATTERN.test(match[1])) {
+  if (match && isValidName(match[1])) {
     const rewritten = new URL(url);
     rewritten.pathname = match[2] ?? "/";
     return { name: match[1], url: rewritten, base: `/~${match[1]}` };
@@ -540,11 +546,18 @@ export function appUrl(requestUrl, name, baseDomain) {
 async function handleDeploy(request, env, name) {
   const who = await identify(request, env);
   if (who.error) return Response.json({ error: who.error }, { status: who.status });
-  if (!NAME_PATTERN.test(name) || RESERVED_NAMES.has(name)) {
+  if (!isValidName(name) || RESERVED_NAMES.has(name)) {
     return Response.json({ error: `Invalid app name: ${name}` }, { status: 400 });
   }
-  if (!who.admin && GUEST_RESERVED_NAMES.has(name)) {
+  if (!who.admin && (GUEST_RESERVED_NAMES.has(name) || isSystemName(name))) {
     return Response.json({ error: `${name} is reserved. Choose another name with --name` }, { status: 403 });
+  }
+  // サイト自身が使っているアプリは、うっかり上書きもさせない（PERL_DEPLOY_FORCE=1 を付けたときだけ通す）
+  if (isSystemName(name) && new URL(request.url).searchParams.get("force") !== "1") {
+    return Response.json(
+      { error: `${name} is a system app that perl-deploy.dev itself uses. Set PERL_DEPLOY_FORCE=1 to deploy it` },
+      { status: 409 },
+    );
   }
   const body = await request.arrayBuffer();
   if (body.byteLength > (who.admin ? MAX_BUNDLE_BYTES : GUEST_MAX_BUNDLE_BYTES)) {
@@ -647,7 +660,7 @@ async function access(c, { ownerOnly }) {
   const who = await identify(c.req.raw, c.env);
   if (who.error) return { response: c.json({ error: who.error }, who.status) };
   const name = c.req.param("name");
-  if (!NAME_PATTERN.test(name)) return { response: c.json({ error: `Invalid app name: ${name}` }, 400) };
+  if (!isValidName(name)) return { response: c.json({ error: `Invalid app name: ${name}` }, 400) };
   const store = c.env.APPS.getByName(name);
   if (!(await store.meta())) return { response: c.json({ error: `${name} is not deployed` }, 404) };
   const mine = who.admin || (await ownerOf(c.env, name)) === who.owner;
@@ -704,6 +717,7 @@ platform.get("/__apps", async (c) => {
       lastAccessAt: summary.lastAccessAt,
       failing: !!summary.lastError,
       guest: owner !== ADMIN,
+      protected: isSystemName(name),
     }));
   return c.json({ apps });
 });
@@ -719,6 +733,10 @@ platform.get("/__apps/:name", async (c) => {
 platform.delete("/__apps/:name", async (c) => {
   const { response, name, store } = await access(c, { ownerOnly: true });
   if (response) return response;
+  // サイト自身が使っているアプリ（トップページのカウンタなど）は、うっかり消せないようにする
+  if (isSystemName(name) && c.req.query("force") !== "1") {
+    return c.json({ error: `${name} is a system app that perl-deploy.dev itself uses. Pass --force to delete it anyway` }, 409);
+  }
   await store.destroy();
   await c.env.REGISTRY.getByName("global").remove(name);
   return c.json({ deleted: name });

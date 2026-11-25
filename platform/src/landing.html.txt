@@ -410,11 +410,11 @@ app-&gt;start;</pre>
         "",
         '     <span class="g">admin.cgi</span> <span class="d">← executable</span>',
         '     <span class="g">counter.cgi</span> <span class="d">← executable</span>',
-        "     index.html",
+        '     <span class="c" style="text-decoration:none">index.html</span> <span class="d">← top page</span>',
         '     <span class="d">data/ (3 files)</span>',
         '     <span class="d">gif1/ (15 files)</span>',
         "",
-        '  <span class="c">➜  https://counter.perl-deploy.dev/counter.cgi</span>',
+        '  <span class="c">➜  https://counter.perl-deploy.dev/</span>',
       ],
     },
   ];
