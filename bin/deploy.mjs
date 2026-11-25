@@ -260,7 +260,7 @@ Usage:
   perl-deploy --cgi [directory] [options]  Deploy a directory of CGI scripts as it is
   perl-deploy <file.zip> [options]       Deploy a zip of CGI scripts without unzipping it (--cgi is implied)
   perl-deploy tail [name]                Stream requests, Perl errors and warn output
-  perl-deploy list                       List your deployed apps
+  perl-deploy list [--all]               List your deployed apps (--all includes the ones the site itself uses)
   perl-deploy delete [name]... [-y]      Delete apps, including the files they wrote (-y skips the prompt)
                                          Without a name, pick the apps from a list
 
@@ -451,8 +451,10 @@ function ago(ms) {
 }
 
 /** perl-deploy list: デプロイ済みのアプリを、新しくデプロイした順に並べる。 */
-async function list({ base, token }) {
-  const { apps } = await api("GET", `${base}/__apps`, token);
+async function list({ base, token, all = false }) {
+  const { apps: every } = await api("GET", `${base}/__apps`, token);
+  // サイト自身が使っているアプリ（トップページのカウンタなど）は、ふだんは見せない。--all で出す
+  const apps = all ? every : every.filter((app) => !app.protected);
   if (apps.length === 0) return void console.log("No apps deployed yet");
   apps.sort((a, b) => (b.deployedAt ?? 0) - (a.deployedAt ?? 0));
   const rows = apps.map((app) => [app.name, `v${app.version}`, ago(app.deployedAt), ago(app.lastAccessAt), String(app.hits), app.url]);
@@ -460,12 +462,12 @@ async function list({ base, token }) {
   const widths = head.map((title, i) => Math.max(title.length, ...rows.map((row) => row[i].length)));
   const line = (cells) => cells.map((cell, i) => (i === cells.length - 1 ? cell : cell.padEnd(widths[i]))).join("  ");
   console.log(color(2, line(head)));
-  rows.forEach((row, i) => console.log(line(row) + (apps[i].guest ? color(2, "  (guest)") : "") + (apps[i].failing ? color(31, "  (failing)") : "")));
+  rows.forEach((row, i) => console.log(line(row) + (apps[i].guest ? color(2, "  (guest)") : "") + (apps[i].protected ? color(2, "  (protected)") : "") + (apps[i].failing ? color(31, "  (failing)") : "")));
   console.log(color(2, `\n${apps.length} ${apps.length === 1 ? "app" : "apps"}. Delete with: perl-deploy delete`));
 }
 
 /** perl-deploy delete <name>...: アプリを消す。書き込まれたデータも消えて戻せないので、確かめてから消す。 */
-async function remove({ names, yes, base, token }) {
+async function remove({ names, yes, force = false, base, token }) {
   if (!yes) {
     if (!process.stdin.isTTY) throw new Error("Refusing to delete without confirmation. Pass -y to skip the prompt");
     const readline = createInterface({ input: process.stdin, output: process.stdout });
@@ -475,7 +477,7 @@ async function remove({ names, yes, base, token }) {
   }
   for (const name of names) {
     try {
-      await api("DELETE", `${base}/__apps/${encodeURIComponent(name)}`, token);
+      await api("DELETE", `${base}/__apps/${encodeURIComponent(name)}${force ? "?force=1" : ""}`, token);
       forgetOrigin(`${base} ${name}`);
       console.log(`${OK} Deleted ${name}`);
     } catch (error) {
@@ -493,7 +495,8 @@ async function remove({ names, yes, base, token }) {
 async function pickApps({ base, token }) {
   const out = process.stdout;
   if (!process.stdin.isTTY || !out.isTTY) throw new Error("delete requires an app name\n  Run perl-deploy list to see your apps");
-  const { apps } = await api("GET", `${base}/__apps`, token);
+  // サイト自身が使っているアプリは消す対象にしないので、一覧にも出さない
+  const apps = (await api("GET", `${base}/__apps`, token)).apps.filter((app) => !app.protected);
   if (apps.length === 0) {
     console.log("No apps deployed yet");
     return null;
@@ -502,7 +505,7 @@ async function pickApps({ base, token }) {
   const cells = apps.map((app) => [app.name, `v${app.version}`, ago(app.deployedAt), `${app.hits} hits`]);
   const widths = [0, 1, 2].map((i) => Math.max(...cells.map((row) => row[i].length)));
   const rows = cells.map(
-    (row, i) => `${row[0].padEnd(widths[0])}  ` + color(2, `${row[1].padEnd(widths[1])}  ${row[2].padEnd(widths[2])}  ${row[3]}${apps[i].guest ? "  (guest)" : ""}`),
+    (row, i) => `${row[0].padEnd(widths[0])}  ` + color(2, `${row[1].padEnd(widths[1])}  ${row[2].padEnd(widths[2])}  ${row[3]}${apps[i].guest ? "  (guest)" : ""}${apps[i].protected ? "  (protected)" : ""}`),
   );
 
   const picked = new Set();
@@ -515,7 +518,8 @@ async function pickApps({ base, token }) {
     if (cursor >= top + height) top = cursor - height + 1;
     const lines = [color(1, "Select apps to delete")];
     for (let i = top; i < Math.min(apps.length, top + height); i++) {
-      const mark = picked.has(i) ? color(31, "◉") : color(2, "◯");
+      // 守られているアプリ（サイト自身が使っているもの）は選べない
+      const mark = apps[i].protected ? color(2, "-") : picked.has(i) ? color(31, "◉") : color(2, "◯");
       lines.push(`${i === cursor ? color(36, ">") : " "} ${mark} ${rows[i]}`);
     }
     const range = apps.length > height ? ` · ${top + 1}-${top + height} of ${apps.length}` : "";
@@ -533,8 +537,12 @@ async function pickApps({ base, token }) {
       const key = data.toString();
       if (key === "\x1b[A" || key === "k") cursor = (cursor - 1 + apps.length) % apps.length;
       else if (key === "\x1b[B" || key === "j") cursor = (cursor + 1) % apps.length;
-      else if (key === " ") picked.has(cursor) ? picked.delete(cursor) : picked.add(cursor);
-      else if (key === "a") picked.size === apps.length ? picked.clear() : apps.forEach((_, i) => picked.add(i));
+      else if (key === " ") {
+        if (!apps[cursor].protected) picked.has(cursor) ? picked.delete(cursor) : picked.add(cursor);
+      } else if (key === "a") {
+        const all = apps.map((_, i) => i).filter((i) => !apps[i].protected);
+        picked.size === all.length ? picked.clear() : all.forEach((i) => picked.add(i));
+      }
       else if (key === "\r" || key === "\n") return finish([...picked].sort((a, b) => a - b).map((i) => apps[i].name));
       else if (key === "q" || key === "\x1b" || key === "\x03") return finish(null);
       draw();
@@ -577,13 +585,13 @@ function parseArgs(argv) {
   let open = false;
   const include = [];
   if (argv[0] === "tail") return { tail: true, name: argv[1] };
-  if (argv[0] === "list" || argv[0] === "ls") return { list: true };
+  if (argv[0] === "list" || argv[0] === "ls") return { list: true, all: argv.includes("--all") || argv.includes("-a") };
   if ((argv[0] === "delete" || argv[0] === "rm") && argv.includes("--all-guests")) {
     return { purge: true, yes: argv.includes("-y") || argv.includes("--yes") };
   }
   if (argv[0] === "delete" || argv[0] === "rm") {
     const names = argv.slice(1).filter((arg) => !arg.startsWith("-"));
-    return { remove: true, names, yes: argv.includes("-y") || argv.includes("--yes") };
+    return { remove: true, names, yes: argv.includes("-y") || argv.includes("--yes"), force: argv.includes("--force") };
   }
   // `perl-deploy app.psgi` が基本形。`perl-deploy deploy app.psgi` と書いても同じ
   if (argv[0] === "deploy") argv = argv.slice(1);
@@ -628,9 +636,9 @@ async function main() {
   const token = secret ? `Bearer ${secret}` : `Guest ${guestId()}`;
 
   if (args.tail) return tail({ requestedName, base, token });
-  if (args.list) return list({ base, token });
+  if (args.list) return list({ base, token, all: args.all });
   if (args.remove) {
-    if (args.names.length > 0) return remove({ names: args.names, yes: args.yes, base, token });
+    if (args.names.length > 0) return remove({ names: args.names, yes: args.yes, force: args.force, base, token });
     // 名前が無ければ一覧から選ぶ。選んだあとも、消す前に必ず確かめる
     const names = await pickApps({ base, token });
     if (!names) return void console.log("Cancelled");
@@ -763,6 +771,22 @@ function spinner(text) {
 }
 
 /** 送ったファイルの一覧。直下のファイルは1つずつ、サブディレクトリは件数にまとめる。実行できるCGIには印を付ける。 */
+/**
+ * CGIアプリの「入口のページ」になる index.html（か index.htm）。あれば、デプロイ後に開くのは / にする。
+ * 昔のレンタルサーバーと同じ決まりで、配布物の作者が最初に見せたいページはたいていこれ
+ * （入室フォームや、カウンタの見本など。*.cgi を直接開くと、引数が無くてエラーになるものもある）。
+ * ディレクトリの中身を隠すためだけに置かれた空っぽのものは、入口として扱わない。
+ */
+function cgiIndex(files) {
+  for (const path of ["index.html", "index.htm"]) {
+    if (!files[path]) continue;
+    const html = Buffer.from(files[path], "base64").toString("latin1");
+    const hasContent = /(?:href|src|action)\s*=/i.test(html) || html.replace(/<[^>]*>/g, "").trim().length > 0;
+    if (hasContent) return path;
+  }
+  return null;
+}
+
 function listing(files, pages) {
   const dirs = new Map();
   const top = [];
@@ -771,8 +795,14 @@ function listing(files, pages) {
     if (slash < 0) top.push(path);
     else dirs.set(path.slice(0, slash), (dirs.get(path.slice(0, slash)) ?? 0) + 1);
   }
+  const index = cgiIndex(files);
+  const line = (path) => {
+    if (pages.includes(path)) return `     ${color("1;32", path)} ${color(2, "← executable")}`;
+    if (path === index) return `     ${color("1;36", path)} ${color(2, "← top page")}`;
+    return `     ${path}`;
+  };
   return [
-    ...top.map((path) => (pages.includes(path) ? `     ${color("1;32", path)} ${color(2, "← executable")}` : `     ${path}`)),
+    ...top.map(line),
     ...[...dirs].map(([dir, count]) => color(2, `     ${dir}/ (${count} files)`)),
   ];
 }
@@ -845,7 +875,9 @@ async function send({ base, token, account, name, source, entry, files, total, p
   name = await chooseName({ name, source, base, token });
   const started = performance.now();
   const stopSpinner = spinner(`Deploying ${name}`);
-  const response = await fetch(`${base}/__deploy/${encodeURIComponent(name)}`, {
+  // 守られているアプリ（サイト自身が使っているもの）を更新するときだけ PERL_DEPLOY_FORCE=1 を付ける
+  const force = process.env.PERL_DEPLOY_FORCE === "1" ? "?force=1" : "";
+  const response = await fetch(`${base}/__deploy/${encodeURIComponent(name)}${force}`, {
     method: "PUT",
     headers: { authorization: token, "content-type": "application/json" },
     body: JSON.stringify({ entry, files, persist, cgi }),
@@ -862,7 +894,8 @@ async function send({ base, token, account, name, source, entry, files, total, p
   saveOrigin(`${base} ${name}`, source);
   const seconds = ((performance.now() - started) / 1000).toFixed(2);
   const count = Object.keys(files).length;
-  const url = result.url + (cgi ? (pages[0] ?? "") : "");
+  // CGIで開くのは、入口の index.html があれば /、無ければ本命の *.cgi
+  const url = result.url + (cgi && !cgiIndex(files) ? (pages[0] ?? "") : "");
   // 結果は「何を・どれだけ・何秒で・どこに」。速さとURLがいちばん目立つようにする
   console.log("");
   console.log(`  🐪 ${color("1;32", "Deployed!")}  ${color(1, name)} ${color(2, `v${result.version}`)}`);
@@ -911,7 +944,8 @@ async function offerBrowser(url) {
   process.stdin.pause();
   // 案内の行を消して、端末に余計な行を残さない
   process.stdout.write("\r\x1b[2K");
-  if (key.toLowerCase() === "b") openBrowser(url);
+  // 日本語入力がオンのままだと、b は全角の「ｂ」で届く。それも b として扱う
+  if (/^[bBｂＢ]/.test(key)) openBrowser(url);
 }
 
 main().catch((error) => {
