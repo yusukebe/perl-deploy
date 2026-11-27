@@ -34,7 +34,7 @@ const RESERVED_NAMES = new Set([
 // ゲストには取らせない名前（管理者は使える）。イベントや言語、関係するプロジェクトの名前をかたられないように
 const GUEST_RESERVED_NAMES = new Set([
   "yapc", "yapc-tokyo", "yapc-japan", "yapcjapan", "yapc2026", "perl", "perl5", "perl6", "perl7", "raku", "cpan", "metacpan",
-  "plack", "psgi", "cgi", "mojolicious", "hono", "honojs", "pono", "kent", "kent-web", "kentweb",
+  "plack", "psgi", "cgi", "mojolicious", "mojo", "hono", "honojs", "pono", "kent", "kent-web", "kentweb",
   "cloudflare", "workers", "yusukebe", "larry", "camel", "official",
   // サイトやREADME、発表で例として出している名前。そのURLを開いた人が、他人のアプリに行き着かないように
   "your-app", "yourapp", "my-app", "myapp", "hello", "counter", "bbs", "example",
