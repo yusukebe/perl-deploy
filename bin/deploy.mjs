@@ -381,6 +381,20 @@ function addModules(files, include) {
 }
 
 const color = (code, text) => (process.stdout.isTTY ? `\x1b[${code}m${text}\x1b[0m` : text);
+
+const version = () => JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+
+/**
+ * コマンドの出力の頭に出す、ひと目で Perl Deploy と分かる見出し（ラクダ、名前、版、ドメイン）。
+ * 出すのは端末に向かっているときだけ。パイプやファイルに流すときは、中身だけにする。
+ */
+let bannerShown = false;
+function banner() {
+  if (!process.stdout.isTTY || bannerShown) return;
+  bannerShown = true;
+  // 色は perl-deploy.dev のサイトと同じ、砂色と水色。「🐪 Deployed!」と同じく、2文字下げて前後を1行あける
+  console.log(`\n  🐪 ${color("1;38;5;223", "Perl Deploy")}  ${color(2, `v${version()} ·`)} ${color("38;5;80", "perl-deploy.dev")}\n`);
+}
 // 成否の印。✔ や ✘（装飾記号の一群）は、端末のフォントによっては「4」などの別の字に化けるので使わない
 const OK = color(32, "√");
 const NG = color(31, "×");
@@ -455,6 +469,7 @@ async function list({ base, token, all = false }) {
   const { apps: every } = await api("GET", `${base}/__apps`, token);
   // サイト自身が使っているアプリ（トップページのカウンタなど）は、ふだんは見せない。--all で出す
   const apps = all ? every : every.filter((app) => !app.protected);
+  banner();
   if (apps.length === 0) return void console.log("No apps deployed yet");
   apps.sort((a, b) => (b.deployedAt ?? 0) - (a.deployedAt ?? 0));
   const rows = apps.map((app) => [app.name, `v${app.version}`, ago(app.deployedAt), ago(app.lastAccessAt), String(app.hits), app.url]);
@@ -497,6 +512,7 @@ async function pickApps({ base, token }) {
   if (!process.stdin.isTTY || !out.isTTY) throw new Error("delete requires an app name\n  Run perl-deploy list to see your apps");
   // サイト自身が使っているアプリは消す対象にしないので、一覧にも出さない
   const apps = (await api("GET", `${base}/__apps`, token)).apps.filter((app) => !app.protected);
+  banner();
   if (apps.length === 0) {
     console.log("No apps deployed yet");
     return null;
@@ -622,11 +638,8 @@ function parseArgs(argv) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help) return void console.log(HELP);
-  if (args.version) {
-    const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return void console.log(manifest.version);
-  }
+  if (args.help) return banner(), void console.log(HELP);
+  if (args.version) return void console.log(version());
   const { app, name: requestedName, cgi, include, open } = args;
   // 送り先とトークンは、環境変数 → ~/.config/perl-deploy/config.json → 既定値 の順で決める
   const account = loadAccount();
@@ -652,7 +665,7 @@ async function main() {
   const appPath = resolve(app);
   const root = dirname(appPath);
   const entry = basename(appPath);
-  if (!existsSync(appPath)) throw new Error(`${app} was not found`);
+  if (!existsSync(appPath)) throw Object.assign(new Error(`${app} was not found`), { hint: USAGE_HINT });
   const config = loadConfig(root);
   const { files, total: appBytes } = collectFiles(root, entry, config.include);
   const native = Object.keys(files).filter((path) => NATIVE_PATTERN.test(path));
@@ -948,7 +961,19 @@ async function offerBrowser(url) {
   if (/^[bBｂＢ]/.test(key)) openBrowser(url);
 }
 
+// デプロイするものが見つからなかったときに、エラーの下に出す手引き
+const USAGE_HINT = `  ${color(2, "Usage:")}
+    perl-deploy app.psgi   ${color(2, "Deploy a PSGI app")}
+    perl-deploy --cgi      ${color(2, "Deploy the CGI scripts in this directory")}
+    perl-deploy bbs.zip    ${color(2, "Deploy a zip of CGI scripts")}
+    perl-deploy --help     ${color(2, "Show all commands and options")}`;
+
 main().catch((error) => {
-  console.error(`perl-deploy: ${error.message}`);
+  // 端末では見出しを付けて赤い × で、パイプやCIでは「perl-deploy: 〜」の1行で出す
+  if (process.stdout.isTTY && process.stderr.isTTY) {
+    banner();
+    console.error(`  ${NG} ${error.message}`);
+    if (error.hint) console.error(`\n${error.hint}`);
+  } else console.error(`perl-deploy: ${error.message}`);
   process.exitCode = 1;
 });
