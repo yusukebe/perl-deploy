@@ -202,11 +202,17 @@ function hash(text) {
 const CODE_ID = `${buildId}-${hash(CGI_ADAPTER + loaderSource("x") + loaderSource("x", true))}-4`;
 
 /**
- * アプリ1つ分の Dynamic Worker を用意する。
- * IDにアプリの版とランタイムの版を含める。同じIDなら温まっているisolateが使い回され、コールバックは呼ばれない。
+ * デプロイ1回ごとに違う値。版の番号だけでは足りない: アプリを消すと版は 1 に戻るので、
+ * 消して同じ名前でデプロイし直すと「名前:1」が重なり、消す前のコードが使い回されてしまう。デプロイした時刻も合わせる。
  */
-function loadApp(env, name, version, getBundle) {
-  return env.LOADER.get(`${name}:${version}:${CODE_ID}`, async () => {
+const buildOf = (meta) => `${meta.version}.${meta.deployedAt ?? 0}`;
+
+/**
+ * アプリ1つ分の Dynamic Worker を用意する。
+ * IDにアプリのビルド（buildOf）とランタイムの版を含める。同じIDなら温まっているisolateが使い回され、コールバックは呼ばれない。
+ */
+function loadApp(env, name, build, getBundle) {
+  return env.LOADER.get(`${name}:${build}:${CODE_ID}`, async () => {
     const { entry, files, cgi, persist } = await getBundle();
     // 読み込み先は、アプリが -L で持ち込んだもの → 同梱のCGI.pmなど の順（アプリ側が持っていればそちらが優先）
     const loader = cgi
@@ -224,7 +230,7 @@ function loadApp(env, name, version, getBundle) {
         "bridge.pl": { text: bridgePl },
         "engine.wasm": { wasm: engineWasm },
         "stdlib.bin": { data: stdlib },
-        "bundle.json": { json: { files: cgi ? { ...VENDOR_FILES, ...files } : files, loader, checkLoader, cgi: !!cgi, code: `${version}:${CODE_ID}` } },
+        "bundle.json": { json: { files: cgi ? { ...VENDOR_FILES, ...files } : files, loader, checkLoader, cgi: !!cgi, code: `${build}:${CODE_ID}` } },
       },
       // 他人のPerlコードを動かすので、外部通信は遮断しCPU時間も絞る。
       // ただし書き込むアプリ（Durable Object の中で動く）には独自の上限を付けない。
@@ -276,16 +282,17 @@ export class AppStore extends DurableObject {
   deploy({ entry, files, persist, cgi }) {
     const { kv, sql } = this.ctx.storage;
     const version = (kv.get("meta")?.version ?? 0) + 1;
+    const deployedAt = Date.now();
     this.ctx.storage.transactionSync(() => {
       sql.exec("DELETE FROM files");
       for (const [path, body] of Object.entries(files)) {
         sql.exec("INSERT INTO files (path, body) VALUES (?, ?)", path, body);
       }
       // CGIはファイルに書き込むのが普通なので、必ず persist として動かす
-      kv.put("meta", { version, entry, persist: !!persist || !!cgi, cgi: !!cgi, deployedAt: Date.now() });
+      kv.put("meta", { version, entry, persist: !!persist || !!cgi, cgi: !!cgi, deployedAt });
     });
     // 動いている古い版は、次のリクエストのときに fetch() が止めて新しい版を起動する。Perlが書いたデータは残る
-    return version;
+    return { version, deployedAt };
   }
 
   /**
@@ -297,13 +304,13 @@ export class AppStore extends DurableObject {
     if (!meta) return new Response("Not Found\n", { status: 404 });
     // 子（facet）は一度起動すると、起動時のコードのまま動き続ける。
     // アプリの版か、親Worker側のコード（ランタイムやCGIアダプタ）が変わっていたら、止めてから起動し直す
-    const code = `${meta.version}:${CODE_ID}`;
+    const code = `${buildOf(meta)}:${CODE_ID}`;
     if (this.runningCode !== code) {
       this.ctx.facets.abort(FACET, new Error("code updated"));
       this.runningCode = code;
     }
     const facet = this.ctx.facets.get(FACET, () => ({
-      class: loadApp(this.env, this.ctx.id.name ?? this.ctx.id.toString(), meta.version, () => this.bundle()).getDurableObjectClass("App"),
+      class: loadApp(this.env, this.ctx.id.name ?? this.ctx.id.toString(), buildOf(meta), () => this.bundle()).getDurableObjectClass("App"),
     }));
     return facet.fetch(request);
   }
@@ -589,7 +596,8 @@ async function handleDeploy(request, env, name) {
   if (!who.admin && claim.owner !== who.owner) {
     return Response.json({ error: `${name} is already taken. Choose another name with --name` }, { status: 403 });
   }
-  const version = await env.APPS.getByName(name).deploy({ entry: cgi ? "" : entry, files, persist, cgi });
+  const deployed = await env.APPS.getByName(name).deploy({ entry: cgi ? "" : entry, files, persist, cgi });
+  const version = deployed.version;
   await env.REGISTRY.getByName("global").countDeploy();
   const notice = who.admin
     ? undefined
@@ -603,7 +611,7 @@ async function handleDeploy(request, env, name) {
   const check =
     persist || cgi
       ? await withFreshStore(() => store.fetch(checkRequest.clone()))
-      : await loadApp(env, name, version, () => store.bundle()).getEntrypoint().fetch(checkRequest);
+      : await loadApp(env, name, buildOf(deployed), () => store.bundle()).getEntrypoint().fetch(checkRequest);
   const error = check.headers.get("x-perl-deploy-error");
   if (error !== null) {
     const message = decodeURIComponent(error);
@@ -630,7 +638,7 @@ async function handleApp(request, env, ctx, name, url, base) {
   // 書き込むアプリは Durable Object の中で1つずつ順に、書き込まないアプリは並列に動かす
   const response = meta.persist
     ? await store.fetch(forwarded)
-    : await loadApp(env, name, meta.version, () => store.bundle()).getEntrypoint().fetch(forwarded);
+    : await loadApp(env, name, buildOf(meta), () => store.bundle()).getEntrypoint().fetch(forwarded);
 
   // アプリ側が付けたエラー内容とPerlの出力は記録に回し、訪問者には渡さない
   const error = response.headers.get("x-perl-deploy-error");
