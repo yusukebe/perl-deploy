@@ -85,6 +85,8 @@ No sign-up and no token. You can deploy up to 3 apps, and only the machine that 
 
 This is a limited-time experiment. Guest deploys are open until December 6, 2026 (JST), and all guest apps are deleted after that.
 
+An app may also be removed earlier without notice. Once a name is free again, anyone can deploy a different app under it, so do not expect a URL to keep showing the same app.
+
 ## Limits
 
 - Pure-Perl modules only. XS modules cannot be bundled.

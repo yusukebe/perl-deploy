@@ -192,7 +192,9 @@ ${body}
 export function docsPage({ deadline, internals }) {
   const guest = deadline
     ? `<p>Guest deploys are open until <b>${deadline} (JST)</b>. This is a limited-time experiment, and
-       <b>all guest apps are deleted after that</b>.</p>`
+       <b>all guest apps are deleted after that</b>.</p>
+       <p>An app may also be removed earlier without notice. Once a name is free again, anyone can deploy a different app
+       under it, so do not expect a URL to keep showing the same app.</p>`
     : `<p>Guest deploys are closed. Deploying now needs a token.</p>`;
   const body = `
   <h1>Docs</h1>

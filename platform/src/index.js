@@ -795,7 +795,9 @@ platform.get("/", (c) => {
         ? `<div class="notice"><h2>Open to everyone until ${deadline}.</h2>
            <p>No sign-up and no token. Run the command and you have a URL. You can deploy up to <b>3 apps</b>,
            and only your machine can update or delete them.</p>
-           <p>This is a limited-time experiment. <b>All guest apps are deleted after ${deadline} (JST).</b></p></div>`
+           <p>This is a limited-time experiment. <b>All guest apps are deleted after ${deadline} (JST).</b></p>
+           <p>An app may also be removed earlier without notice. Once a name is free again, anyone can deploy
+           a different app under it, so <b>do not expect a URL to keep showing the same app</b>.</p></div>`
         : "",
     )
     .replace("<!--COUNTER_URL-->", c.env.COUNTER_URL ?? "")
