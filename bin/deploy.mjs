@@ -260,7 +260,7 @@ Usage:
   perl-deploy --cgi [directory] [options]  Deploy a directory of CGI scripts as it is
   perl-deploy <file.zip> [options]       Deploy a zip of CGI scripts without unzipping it (--cgi is implied)
   perl-deploy tail [name]                Stream requests, Perl errors and warn output
-  perl-deploy list [--all]               List your deployed apps (--all includes the ones the site itself uses)
+  perl-deploy list                       List your deployed apps
   perl-deploy delete [name]... [-y]      Delete apps, including the files they wrote (-y skips the prompt)
                                          Without a name, pick the apps from a list
 
@@ -467,8 +467,11 @@ function ago(ms) {
 /** perl-deploy list: デプロイ済みのアプリを、新しくデプロイした順に並べる。 */
 async function list({ base, token, all = false }) {
   const { apps: every } = await api("GET", `${base}/__apps`, token);
-  // サイト自身が使っているアプリ（トップページのカウンタなど）は、ふだんは見せない。--all で出す
-  const apps = all ? every : every.filter((app) => !app.protected);
+  // ふだんは自分のアプリだけ。--all で、サイト自身が使っているもの（トップページのカウンタなど）も出す。
+  // トークンで名乗っている管理者には、サーバーがゲストのアプリも返してくるので、それも --all のときだけ出す
+  // （ゲストには自分のものしか返ってこないので、guest の印では絞らない）
+  const admin = token.startsWith("Bearer ");
+  const apps = all ? every : every.filter((app) => !app.protected && !(admin && app.guest));
   banner();
   if (apps.length === 0) return void console.log("No apps deployed yet");
   apps.sort((a, b) => (b.deployedAt ?? 0) - (a.deployedAt ?? 0));
