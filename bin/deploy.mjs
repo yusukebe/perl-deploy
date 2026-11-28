@@ -260,9 +260,9 @@ Usage:
   perl-deploy --cgi [directory] [options]  Deploy a directory of CGI scripts as it is
   perl-deploy <file.zip> [options]       Deploy a zip of CGI scripts without unzipping it (--cgi is implied)
   perl-deploy tail [name]                Stream requests, Perl errors and warn output
-  perl-deploy list                       List your deployed apps
+  perl-deploy list [--all]               List your deployed apps
   perl-deploy delete [name]... [-y]      Delete apps, including the files they wrote (-y skips the prompt)
-                                         Without a name, pick the apps from a list
+                                         Without a name, pick the apps from a list (delete --all to pick from everyone's)
 
 Options:
   -n, --name <name>  App name, which becomes part of the URL (default: the directory name)
@@ -272,6 +272,7 @@ Options:
   -I <dir>        Bundle a module directory (same as plackup -I; -Ilib also works; repeatable)
   -L <dir>        Bundle modules installed with cpanm -L <dir> (<dir>/lib/perl5). Same as -I <dir>/lib/perl5
                   (lib/ and local/ in the app directory are bundled without asking)
+  -a, --all       With list or delete: include everyone's apps, not only yours (admins only: needs a deploy token)
   -h, --help      Show this help
   -v, --version   Show the version
 
@@ -510,11 +511,13 @@ async function remove({ names, yes, force = false, base, token }) {
  * ↑↓ で動き、スペースで印を付け（a で全部）、Enter で決める。q か Esc でやめる。
  * 戻り値は選んだ名前の配列。やめたときは null。
  */
-async function pickApps({ base, token }) {
+async function pickApps({ base, token, all = false }) {
   const out = process.stdout;
   if (!process.stdin.isTTY || !out.isTTY) throw new Error("delete requires an app name\n  Run perl-deploy list to see your apps");
-  // サイト自身が使っているアプリは消す対象にしないので、一覧にも出さない
-  const apps = (await api("GET", `${base}/__apps`, token)).apps.filter((app) => !app.protected);
+  // サイト自身が使っているアプリは消す対象にしないので、一覧にも出さない。
+  // list と同じく、管理者に返ってくるゲストのアプリは --all のときだけ出す（うっかり他人のものを選ばないように）
+  const admin = token.startsWith("Bearer ");
+  const apps = (await api("GET", `${base}/__apps`, token)).apps.filter((app) => !app.protected && (all || !(admin && app.guest)));
   banner();
   if (apps.length === 0) {
     console.log("No apps deployed yet");
@@ -610,7 +613,7 @@ function parseArgs(argv) {
   }
   if (argv[0] === "delete" || argv[0] === "rm") {
     const names = argv.slice(1).filter((arg) => !arg.startsWith("-"));
-    return { remove: true, names, yes: argv.includes("-y") || argv.includes("--yes"), force: argv.includes("--force") };
+    return { remove: true, names, all: argv.includes("--all") || argv.includes("-a"), yes: argv.includes("-y") || argv.includes("--yes"), force: argv.includes("--force") };
   }
   // `perl-deploy app.psgi` が基本形。`perl-deploy deploy app.psgi` と書いても同じ
   if (argv[0] === "deploy") argv = argv.slice(1);
@@ -656,7 +659,7 @@ async function main() {
   if (args.remove) {
     if (args.names.length > 0) return remove({ names: args.names, yes: args.yes, force: args.force, base, token });
     // 名前が無ければ一覧から選ぶ。選んだあとも、消す前に必ず確かめる
-    const names = await pickApps({ base, token });
+    const names = await pickApps({ base, token, all: args.all });
     if (!names) return void console.log("Cancelled");
     if (names.length === 0) return void console.log("Nothing selected");
     return remove({ names, yes: false, base, token });

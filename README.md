@@ -71,6 +71,7 @@ perl-deploy tail [name]         Stream requests, errors and warn output
 
 | Option | |
 |---|---|
+| `-a, --all` | With `list` or `delete`: include everyone's apps. Admins only (needs a deploy token) |
 | `-n, --name <name>` | App name, which becomes the subdomain. Defaults to the directory name |
 | `-I <dir>` | Bundle a module directory, like `plackup -I` |
 | `-L <dir>` | Bundle modules installed with `cpanm -L <dir>` |
