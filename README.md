@@ -13,7 +13,7 @@ npx perl-deploy app.psgi
   ➜  https://hello.perl-deploy.dev/
 ```
 
-PSGI apps, Mojolicious, and the CGI scripts you wrote in 2001. One command, one URL, nothing to set up.
+PSGI apps, web frameworks like Mojolicious, and the CGI scripts you wrote in 2001. One command, one URL, nothing to set up.
 
 https://perl-deploy.dev
 

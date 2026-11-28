@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Perl Deploy</title>
-<meta name="description" content="Deploy Perl apps in seconds. PSGI, Mojolicious, and the CGI scripts you wrote in 2001.">
+<meta name="description" content="Deploy Perl apps in seconds. PSGI apps, web frameworks like Mojolicious, and the CGI scripts you wrote in 2001.">
 <link rel="canonical" href="https://perl-deploy.dev/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Perl Deploy">
 <meta property="og:title" content="Perl Deploy">
-<meta property="og:description" content="Deploy Perl apps in seconds. PSGI, Mojolicious, and the CGI scripts you wrote in 2001.">
+<meta property="og:description" content="Deploy Perl apps in seconds. PSGI apps, web frameworks like Mojolicious, and the CGI scripts you wrote in 2001.">
 <meta property="og:url" content="https://perl-deploy.dev/">
 <meta property="og:image" content="https://perl-deploy.dev/og.png">
 <meta property="og:image:width" content="1200">
@@ -17,7 +17,7 @@
 <meta property="og:image:alt" content="Perl Deploy as a homepage from 2001: npx perl-deploy app.psgi, You are visitor No. 000042">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Perl Deploy">
-<meta name="twitter:description" content="Deploy Perl apps in seconds. PSGI, Mojolicious, and the CGI scripts you wrote in 2001.">
+<meta name="twitter:description" content="Deploy Perl apps in seconds. PSGI apps, web frameworks like Mojolicious, and the CGI scripts you wrote in 2001.">
 <meta name="twitter:image" content="https://perl-deploy.dev/og.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐪</text></svg>">
 <script>
@@ -281,7 +281,7 @@
   <div class="hero">
     <h1>Deploy Perl.<br><em>In seconds.</em></h1>
     <p class="lead">
-      PSGI apps, Mojolicious, and <b>the CGI scripts you wrote in 2001</b>.<br>
+      PSGI apps, web frameworks like Mojolicious, and <b>the CGI scripts you wrote in 2001</b>.<br>
       One command. One URL. Nothing to set up.
     </p>
     <div class="cmd">
