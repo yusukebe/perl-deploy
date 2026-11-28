@@ -38,7 +38,21 @@ const GUEST_RESERVED_NAMES = new Set([
   "cloudflare", "workers", "yusukebe", "larry", "camel", "official",
   // サイトやREADME、発表で例として出している名前。そのURLを開いた人が、他人のアプリに行き着かないように
   "your-app", "yourapp", "my-app", "myapp", "hello", "counter", "bbs", "example",
+  "counter-yapc", "bbs-yapc", "chat-yapc", "daycount", "light", "robo", "dream",
+  // Perl のまわりの名前
+  "perldeploy", "pause", "perldoc", "perlmonks", "perlbrew", "plenv", "cpanm", "carton", "dancer", "catalyst", "amon2", "kossy",
+  "jpa", "tpf", "perlfoundation", "yapc-asia", "yapcasia", "wada", "yusuke", "sandbox", "sandbox-workers", "workerd", "wrangler",
+  // よく知られたサービスの名前（偽のログイン画面などに使われやすい）
+  "github", "google", "gmail", "apple", "icloud", "amazon", "aws", "microsoft", "facebook", "meta", "twitter", "x", "instagram",
+  "line", "paypal", "stripe", "anthropic", "claude", "openai", "chatgpt", "npm", "npmjs", "node", "nodejs", "deno", "bun",
+  "vercel", "netlify", "fastly", "heroku",
+  // 公式の窓口に見える名前
+  "root", "administrator", "security", "abuse", "billing", "payment", "pay", "signin", "signup", "register", "secure", "verify",
+  "password", "wallet", "bank", "webmail", "email", "news", "info", "contact", "about", "home", "index", "internal", "system",
 ]);
+// 名前の頭がこれで始まるものも、ゲストには取らせない（yapc-2026-official や perl-deploy-login のような、かたる名前）
+const GUEST_RESERVED_PREFIX = /^(yapc|perl-?deploy|yusukebe|cloudflare|official)/;
+const isGuestReserved = (name) => GUEST_RESERVED_NAMES.has(name) || GUEST_RESERVED_PREFIX.test(name);
 
 // 期間限定のゲスト開放。トークンを持たない人も、GUEST_UNTIL（wrangler.jsonc）までは自分のアプリをデプロイできる。
 // ゲストは端末ごとのID（CLIが作る）で見分け、自分のアプリだけ更新・削除できる。
@@ -556,7 +570,7 @@ async function handleDeploy(request, env, name) {
   if (!isValidName(name) || RESERVED_NAMES.has(name)) {
     return Response.json({ error: `Invalid app name: ${name}` }, { status: 400 });
   }
-  if (!who.admin && (GUEST_RESERVED_NAMES.has(name) || isSystemName(name))) {
+  if (!who.admin && (isGuestReserved(name) || isSystemName(name))) {
     return Response.json({ error: `${name} is reserved. Choose another name with --name` }, { status: 403 });
   }
   // サイト自身が使っているアプリは、うっかり上書きもさせない（PERL_DEPLOY_FORCE=1 を付けたときだけ通す）
@@ -806,6 +820,12 @@ export default {
   async fetch(request, env, ctx) {
     // アプリ宛て（サブドメインか /~name/）ならPerlへ、それ以外はプラットフォーム自身の画面とAPIへ
     const { name, url, base } = resolveApp(new URL(request.url), env.BASE_DOMAIN);
+    // 公式のドメインそのもの（perl-deploy.dev/~name/）では、アプリを出さない。サブドメインへ送る。
+    // 誰でも置けるページが公式サイトと同じドメインで開けると、公式のページに見せかけた偽物を作れてしまう。
+    // サイト自身が使っているアプリ（トップページのカウンタ）だけは、そのまま出す
+    if (name && base && url.hostname === env.BASE_DOMAIN && !isSystemName(name)) {
+      return Response.redirect(`https://${name}.${env.BASE_DOMAIN}${url.pathname}${url.search}`, 307);
+    }
     if (name) return handleApp(request, env, ctx, name, url, base);
     return platform.fetch(request, env, ctx);
   },
