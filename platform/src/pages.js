@@ -439,8 +439,7 @@ perl-deploy.dev          one Worker, written with Hono
     <li>Apps that write files handle about 6 requests per second.</li>
     <li>No XS, no outbound requests, no streaming. See <a href="/docs#limits">the limits</a>.</li>
   </ul>
-  <p>This is an experiment made for a lightning talk at YAPC::Tokyo 2026. The source is at
-     <a href="https://github.com/yusukebe/perl-deploy">github.com/yusukebe/perl-deploy</a>.</p>
+  <p>This is an experiment made for a lightning talk at YAPC::Tokyo 2026.</p>
 `;
   return layout({
     path: "/how-it-works",
