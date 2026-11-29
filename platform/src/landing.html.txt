@@ -272,7 +272,7 @@
     <div class="brand"><span>🐪</span>Perl Deploy</div>
     <div class="right">
       <!--GUEST_PILL-->
-      <a class="navlink" href="/docs">Docs</a>
+      <a class="navlink" href="/docs">Docs</a><!--INTERNALS_NAV-->
       <button class="era" id="era" type="button" title="Switch the look of this page">2001</button>
     </div>
   </nav>

@@ -804,6 +804,7 @@ platform.get("/", (c) => {
         : "",
     )
     .replace("<!--COUNTER_URL-->", c.env.COUNTER_URL ?? "")
+    .replace("<!--INTERNALS_NAV-->", c.env.SHOW_INTERNALS ? '\n      <a class="navlink" href="/how-it-works">How it works</a>' : "")
     .replaceAll("<!--INTERNALS_LINK-->", c.env.SHOW_INTERNALS ? ' · <a href="/how-it-works">How it works</a>' : "");
   return c.html(page);
 });
