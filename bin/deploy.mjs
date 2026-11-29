@@ -9,6 +9,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { inflateRawSync } from "node:zlib";
@@ -414,7 +415,7 @@ async function tail({ requestedName, base, token }) {
       .replace(/[^a-z0-9-]+/g, "-");
   const fetchLogs = async (after) => {
     const query = after === undefined ? "" : `?after=${after}`;
-    const response = await fetch(`${base}/__logs/${encodeURIComponent(name)}${query}`, {
+    const response = await fetchRetry(`${base}/__logs/${encodeURIComponent(name)}${query}`, {
       headers: { authorization: token },
     }).catch((error) => {
       throw new Error(`Cannot connect to ${base} (${error.cause?.code ?? error.message})`);
@@ -445,9 +446,27 @@ async function tail({ requestedName, base, token }) {
   }
 }
 
+// 遅い回線（会場のWi-Fiやテザリング）でつながらないことへの備え。
+// Node は IPv4 と IPv6 を順に試すが、1つの試行を 250ms で打ち切る。往復に 100ms を超える回線だとそれに間に合わず、
+// どのアドレスにもつながらないまま時間切れになることがある。打ち切りまでの時間を延ばしておく
+setDefaultAutoSelectFamilyAttemptTimeout?.(2500);
+
+// つなぐところで失敗したら、少し待ってやり直す（3回まで）。サーバーに届く前の失敗なので、やり直しても二重にはならない
+const RETRY_CODES = new Set(["UND_ERR_CONNECT_TIMEOUT", "ETIMEDOUT", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ENOTFOUND", "EAI_AGAIN"]);
+async function fetchRetry(url, init, tries = 3) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      if (attempt >= tries || !RETRY_CODES.has(error.cause?.code)) throw error;
+      await new Promise((done) => setTimeout(done, 400 * attempt));
+    }
+  }
+}
+
 /** 一覧・削除用のAPIを呼ぶ。 */
 async function api(method, url, token) {
-  const response = await fetch(url, { method, headers: { authorization: token } }).catch((error) => {
+  const response = await fetchRetry(url, { method, headers: { authorization: token } }).catch((error) => {
     throw new Error(`Cannot connect to ${new URL(url).origin} (${error.cause?.code ?? error.message})`);
   });
   const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
@@ -896,7 +915,7 @@ async function send({ base, token, account, name, source, entry, files, total, p
   const stopSpinner = spinner(`Deploying ${name}`);
   // 守られているアプリ（サイト自身が使っているもの）を更新するときだけ PERL_DEPLOY_FORCE=1 を付ける
   const force = process.env.PERL_DEPLOY_FORCE === "1" ? "?force=1" : "";
-  const response = await fetch(`${base}/__deploy/${encodeURIComponent(name)}${force}`, {
+  const response = await fetchRetry(`${base}/__deploy/${encodeURIComponent(name)}${force}`, {
     method: "PUT",
     headers: { authorization: token, "content-type": "application/json" },
     body: JSON.stringify({ entry, files, persist, cgi }),
