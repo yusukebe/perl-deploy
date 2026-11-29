@@ -14,7 +14,7 @@
   "author": "Yusuke Wada",
   "type": "module",
   "bin": {
-    "perl-deploy": "./bin/deploy.mjs"
+    "perl-deploy": "bin/deploy.mjs"
   },
   "files": [
     "bin/deploy.mjs",
