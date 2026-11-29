@@ -778,11 +778,14 @@ platform.delete("/__guests", async (c) => {
 });
 
 platform.route("/dashboard", dashboard);
-// トップページ。ブラウザにはHTML、curl などにはテキストで返す
+// トップページ。ふつうはHTML。端末から curl などで取りに来たときだけテキストで返す。
+// 「Accept に text/html が無ければテキスト」としていたら、SNS のクローラー（Accept: */* で来る）にも
+// テキストを返してしまい、リンクを貼っても OGP の画像と説明が出なかった。端末の道具だと分かるものだけに絞る
+const TERMINAL_CLIENT = /^(curl|wget|httpie|xh|fetch)\b/i;
 platform.get("/", (c) => {
   const until = Date.parse(c.env.GUEST_UNTIL ?? "");
   const open = until && Date.now() < until;
-  if (!(c.req.header("accept") ?? "").includes("text/html")) {
+  if (TERMINAL_CLIENT.test(c.req.header("user-agent") ?? "") && !(c.req.header("accept") ?? "").includes("text/html")) {
     const guest = open ? `\n  Open to everyone until ${guestDeadline(until)} (JST). No sign-up.\n` : "";
     return c.text(`Perl Deploy: deploy Perl apps in seconds\n\n  npx perl-deploy app.psgi\n${guest}`);
   }
