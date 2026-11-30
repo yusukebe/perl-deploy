@@ -1,4 +1,5 @@
 // Loads the sandbox (src/sandbox/) for one app as a Dynamic Worker.
+import { encodeBase64 } from 'hono/utils/encode'
 import engine from '../../dist/engine.bin'
 import sandboxJs from '../../dist/sandbox.js?raw'
 import stdlib from '../../dist/stdlib.bin'
@@ -17,12 +18,10 @@ const VENDOR = import.meta.glob<string>('../../vendor/perl5/**/*.pm', {
  * The directory starts with a dot, so it is never served over HTTP.
  */
 function vendorFiles(): Record<string, string> {
-  const base64 = (text: string) =>
-    btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(''))
   return Object.fromEntries(
     Object.entries(VENDOR).map(([path, source]) => [
       path.replace(/^.*\/vendor\/perl5\//, '.perl-deploy/lib/'),
-      base64(source),
+      encodeBase64(new TextEncoder().encode(source).buffer),
     ])
   )
 }
