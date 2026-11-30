@@ -11,5 +11,11 @@
     "resolveJsonModule": true,
     "isolatedModules": true
   },
-  "include": ["src", "build", "test", "vite.config.ts"]
+  "include": [
+    "packages/*/src",
+    "packages/*/build",
+    "packages/*/vite.config.ts",
+    "test",
+    "vite.config.ts"
+  ]
 }

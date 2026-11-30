@@ -1,4 +1,4 @@
-# The Perl half of the sandbox. src/sandbox/index.ts evaluates this file once, right after an interpreter starts,
+# The Perl half of the sandbox. sandbox/index.ts evaluates this file once, right after an interpreter starts,
 # and then calls PerlDeploy::start() once and PerlDeploy::handle() for every request.
 # The runtime only passes strings back to JavaScript, so everything called from there returns a string.
 package PerlDeploy;

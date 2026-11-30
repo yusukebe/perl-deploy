@@ -1,4 +1,4 @@
-// End to end: start the server locally, then deploy to it with the CLI (dist/cli.mjs, built by `vp pack`).
+// End to end: start the server locally, then deploy to it with the built CLI.
 // Needs `perl` on the PATH, because the CLI loads the app once to find its dependencies.
 import { execFile } from 'node:child_process'
 import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
@@ -14,7 +14,9 @@ let url: string
 // The server runs inside this process, so the CLI must not block it: no execFileSync
 async function cli(...args: string[]): Promise<string> {
   const env = { ...process.env, PERL_DEPLOY_URL: url, PERL_DEPLOY_TOKEN: 'dev-token', CI: '1' }
-  const { stdout } = await promisify(execFile)('node', ['dist/cli.mjs', ...args], { env })
+  const { stdout } = await promisify(execFile)('node', ['packages/cli/dist/cli.mjs', ...args], {
+    env,
+  })
   return stdout
 }
 /** Requests an app at its path-style URL. */
@@ -22,8 +24,15 @@ const get = (name: string, path: string, init?: RequestInit) =>
   fetch(`${url}/~${name}${path}`, init)
 
 beforeAll(async () => {
-  if (!existsSync('.dev.vars')) copyFileSync('.dev.vars.example', '.dev.vars')
-  server = await createServer({ server: { port: 0 }, logLevel: 'error' })
+  const root = 'packages/server'
+  if (!existsSync(`${root}/.dev.vars`))
+    copyFileSync(`${root}/.dev.vars.example`, `${root}/.dev.vars`)
+  server = await createServer({
+    root,
+    configFile: `${root}/vite.config.ts`,
+    server: { port: 0 },
+    logLevel: 'error',
+  })
   await server.listen()
   url = server.resolvedUrls!.local[0].replace(/\/$/, '')
 })

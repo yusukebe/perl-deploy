@@ -1,9 +1,9 @@
 // Everything the server keeps about one app: its files, its version and its recent requests.
 // A Durable Object with SQLite storage. There is one per app, addressed by the app name.
 import { DurableObject } from 'cloudflare:workers'
-import type { Bundle, LogEntry } from '../protocol'
+import type { Bundle, LogEntry } from './protocol'
 import type { Env } from './env'
-import { codeId, loadSandbox } from './sandbox'
+import { codeId, loadSandbox } from './loader'
 
 export type AppMeta = {
   version: number

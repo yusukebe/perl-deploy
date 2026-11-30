@@ -1,13 +1,13 @@
 // Loads the sandbox (src/sandbox/) for one app as a Dynamic Worker.
 import { encodeBase64 } from 'hono/utils/encode'
-import engine from '../../dist/engine.bin'
-import sandboxJs from '../../dist/sandbox.js?raw'
-import stdlib from '../../dist/stdlib.bin'
+import engine from '../dist/engine.bin'
+import sandboxJs from '../dist/sandbox.js?raw'
+import stdlib from '../dist/stdlib.bin'
 import type { AppMeta, StoredApp } from './app-store'
 import type { Env } from './env'
 
 // Perl modules that CGI apps get for free (CGI.pm and friends, see vendor/README.md).
-const VENDOR = import.meta.glob<string>('../../vendor/perl5/**/*.pm', {
+const VENDOR = import.meta.glob<string>('../vendor/perl5/**/*.pm', {
   query: '?raw',
   import: 'default',
   eager: true,

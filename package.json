@@ -1,44 +1,18 @@
 {
-  "name": "perl-deploy",
-  "version": "0.2.0",
-  "description": "Deploy Perl apps in seconds",
-  "keywords": [
-    "cgi",
-    "cloudflare-workers",
-    "deploy",
-    "mojolicious",
-    "perl",
-    "psgi"
-  ],
-  "homepage": "https://perl-deploy.dev",
-  "license": "MIT",
-  "author": "Yusuke Wada",
-  "bin": {
-    "perl-deploy": "dist/cli.mjs"
-  },
-  "files": [
-    "dist/cli.mjs"
-  ],
+  "name": "perl-deploy-workspace",
+  "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vp pack && vp dev",
-    "build": "vp pack && vp build",
-    "deploy": "vp pack && vp build && wrangler deploy",
-    "test": "vp pack && vp test run",
-    "check": "vp check",
-    "prepublishOnly": "vp pack"
+    "dev": "pnpm --filter perl-deploy-server dev",
+    "build": "pnpm --recursive build",
+    "deploy": "pnpm --filter perl-deploy-server run deploy",
+    "test": "pnpm --recursive build && vp test run",
+    "check": "vp check"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.70.2",
     "@cloudflare/workers-types": "^5.20261129.1",
-    "@sandbox-workers/perl": "0.2.0",
     "@types/node": "^26.6.11",
-    "hono": "^4.13.23",
     "typescript": "^7.0.2",
-    "vite-plus": "^1.8.0",
-    "wrangler": "^4.169.0"
-  },
-  "engines": {
-    "node": ">=20"
+    "vite-plus": "^1.8.0"
   }
 }

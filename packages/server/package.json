@@ -1,0 +1,21 @@
+{
+  "name": "perl-deploy-server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./protocol": "./src/protocol.ts",
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "vp pack && vp dev",
+    "build": "vp pack && vp build",
+    "deploy": "pnpm run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.70.2",
+    "@sandbox-workers/perl": "0.2.0",
+    "hono": "^4.13.23",
+    "vite-plus": "^1.8.0",
+    "wrangler": "^4.169.0"
+  }
+}

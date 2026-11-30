@@ -6,7 +6,7 @@ declare module '*.pl' {
   export default source
 }
 
-/** The app this sandbox runs. The server writes it when it loads the sandbox (src/server/sandbox.ts). */
+/** The app this sandbox runs. The server writes it when it loads the sandbox (src/loader.ts). */
 declare module '*/app.json' {
   const app: {
     /** Path → file content in base64. */

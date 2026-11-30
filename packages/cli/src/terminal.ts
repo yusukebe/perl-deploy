@@ -1,7 +1,7 @@
 // Small helpers for talking to a person at a terminal.
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { version } from '../../package.json'
+import { version } from '../package.json'
 
 export const interactive = () => !!process.stdin.isTTY && !!process.stdout.isTTY && !process.env.CI
 

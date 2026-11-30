@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "perl-deploy",
-  "main": "src/server/index.ts",
+  "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   // Dynamic Workers: one sandbox per deployed app
   "worker_loaders": [{ "binding": "LOADER" }],
@@ -16,7 +16,7 @@
     { "tag": "v2", "new_sqlite_classes": ["Registry"] },
   ],
   "vars": {
-    // Uncomment to serve apps at https://<name>.example.com/ (see "Custom domain" in README.md).
+    // Uncomment to serve apps at https://<name>.example.com/ (see "Custom domain" in the README).
     // Without it, apps are served at https://<this worker>/~<name>/
     // "BASE_DOMAIN": "example.com",
     // The time zone of Perl's localtime(). UTC without it

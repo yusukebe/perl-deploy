@@ -2,7 +2,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { type Bundle, type Deployed, NAME_PATTERN } from '../protocol'
+import { type Bundle, type Deployed, NAME_PATTERN } from 'perl-deploy-server/protocol'
 import {
   type Files,
   type ModuleDir,
