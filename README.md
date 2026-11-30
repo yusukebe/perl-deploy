@@ -140,6 +140,8 @@ perl-deploy  ──PUT files──▶  server (a Worker)
 - **Apps that write files** (all CGI apps, or `"persist": true`) run inside a Durable Object, one request at a time, each with a fresh Perl. What they write is stored in that object's SQLite. No `flock` needed.
 - **CGI scripts** are wrapped into a PSGI app by a small adapter (`cgi.pl`).
 
+[Design notes](docs/design.md) explains the reasons: why Dynamic Workers, why the runtime is patched, why there are two ways to run an app.
+
 ### Layout
 
 ```
