@@ -151,6 +151,8 @@ packages/
     src/protocol.ts   the types and names the CLI, the server and the sandbox share
     build/            the build-time patch for the Perl runtime
     vendor/           Perl modules given to CGI apps (CGI.pm)
+    test/             unit tests of the server
+test/                 end to end: starts the server and deploys to it with the CLI
 ```
 
 ## Development

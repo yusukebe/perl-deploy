@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { routeCgi } from '../packages/server/src/sandbox/cgi'
+import { routeCgi } from '../src/sandbox/cgi'
 
 const bytes = (text: string) => new TextEncoder().encode(text)
 const files = {
