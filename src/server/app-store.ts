@@ -107,8 +107,11 @@ export class AppStore extends DurableObject<Env> {
     return facet.fetch(request)
   }
 
-  /** Records one request. `perl-deploy tail` reads these. */
-  log(entry: Omit<LogEntry, 'id' | 'at'>) {
+  /**
+   * Records one request. `perl-deploy tail` reads these.
+   * `visit` is false for the entry that a failed deploy leaves: it is not a visitor's request.
+   */
+  log(entry: Omit<LogEntry, 'id' | 'at'>, visit = true) {
     const { kv, sql } = this.ctx.storage
     const { method, path, status, ms, error, output } = entry
     sql.exec(
@@ -122,6 +125,7 @@ export class AppStore extends DurableObject<Env> {
       output
     )
     sql.exec('DELETE FROM logs WHERE id <= (SELECT MAX(id) FROM logs) - ?', MAX_LOGS)
+    if (!visit) return
     kv.put('stats', {
       hits: (kv.get<{ hits: number }>('stats')?.hits ?? 0) + 1,
       lastAccessAt: Date.now(),
