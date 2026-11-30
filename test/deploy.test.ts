@@ -18,7 +18,8 @@ async function cli(...args: string[]): Promise<string> {
   return stdout
 }
 /** Requests an app at its path-style URL. */
-const get = (name: string, path: string, init?: RequestInit) => fetch(`${url}/~${name}${path}`, init)
+const get = (name: string, path: string, init?: RequestInit) =>
+  fetch(`${url}/~${name}${path}`, init)
 
 beforeAll(async () => {
   if (!existsSync('.dev.vars')) copyFileSync('.dev.vars.example', '.dev.vars')
@@ -51,7 +52,7 @@ test('a CGI app keeps the files it writes', async () => {
 open my $in, '<', 'count.dat'; my $count = <$in> // 0; close $in;
 open my $out, '>', 'count.dat' or die $!; print $out ++$count; close $out;
 print "Content-Type: text/plain\\n\\n$count";
-`,
+`
   )
   writeFileSync(join(dir, 'count.dat'), '41')
   expect(await cli('--cgi', dir, '--name', 'counter')).toContain('counter.cgi')
@@ -71,7 +72,9 @@ test('a Perl error becomes a 500, and the message goes to the log, not to the vi
   expect(response.status).toBe(500)
   expect(await response.text()).toBe('Internal Server Error')
 
-  const logs = await fetch(`${url}/__logs/broken`, { headers: { authorization: 'Bearer dev-token' } })
+  const logs = await fetch(`${url}/__logs/broken`, {
+    headers: { authorization: 'Bearer dev-token' },
+  })
   const { entries } = (await logs.json()) as { entries: { error: string | null }[] }
   expect(entries.at(-1)?.error).toBe('secret detail')
   await cli('delete', 'broken', '--yes')

@@ -9,7 +9,16 @@
 //   ANY    https://<name>.<BASE_DOMAIN>/*    run the app
 //   ANY    /~<name>/*                        run the app (when there is no domain for subdomains)
 import { Hono } from 'hono'
-import { type AppInfo, BASE_HEADER, type Bundle, CHECK_HEADER, type Deployed, ERROR_HEADER, NAME_PATTERN, OUTPUT_HEADER } from '../protocol'
+import {
+  type AppInfo,
+  BASE_HEADER,
+  type Bundle,
+  CHECK_HEADER,
+  type Deployed,
+  ERROR_HEADER,
+  NAME_PATTERN,
+  OUTPUT_HEADER,
+} from '../protocol'
 import { type AppMeta, STALE } from './app-store'
 import type { Env } from './env'
 import { codeId, loadSandbox } from './sandbox'
@@ -26,7 +35,10 @@ const store = (env: Env, name: string) => env.APPS.getByName(name)
 const registry = (env: Env) => env.REGISTRY.getByName('global')
 
 /** Which app is this request for? Null if it is for the API. */
-export function resolveApp(url: URL, baseDomain?: string): { name: string; url: URL; base: string } | null {
+export function resolveApp(
+  url: URL,
+  baseDomain?: string
+): { name: string; url: URL; base: string } | null {
   // name.example.com (and name.localhost during development)
   for (const suffix of [baseDomain && `.${baseDomain}`, '.localhost']) {
     if (!suffix || !url.hostname.endsWith(suffix)) continue
@@ -44,7 +56,8 @@ export function resolveApp(url: URL, baseDomain?: string): { name: string; url: 
 /** The public URL of an app, as seen from the URL the API was called with. */
 export function appUrl(api: URL, name: string, baseDomain?: string): string {
   if (baseDomain && api.hostname === baseDomain) return `https://${name}.${baseDomain}/`
-  if (api.hostname === 'localhost' || api.hostname === '127.0.0.1') return `http://${name}.localhost${api.port && `:${api.port}`}/`
+  if (api.hostname === 'localhost' || api.hostname === '127.0.0.1')
+    return `http://${name}.localhost${api.port && `:${api.port}`}/`
   return `${api.origin}/~${name}/`
 }
 
@@ -67,7 +80,14 @@ async function callApp(env: Env, name: string, request: Request): Promise<Respon
 }
 
 /** Runs an app for a visitor and logs the request. */
-export async function runApp(request: Request, env: Env, ctx: ExecutionContext, name: string, url: URL, base: string): Promise<Response> {
+export async function runApp(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  name: string,
+  url: URL,
+  base: string
+): Promise<Response> {
   const startedAt = Date.now()
   const forwarded = new Request(url, request)
   forwarded.headers.delete(CHECK_HEADER)
@@ -93,7 +113,7 @@ export async function runApp(request: Request, env: Env, ctx: ExecutionContext, 
       ms: Date.now() - startedAt,
       error: error && decodeURIComponent(error),
       output: output && decodeURIComponent(output),
-    }),
+    })
   )
   return new Response(response.body, { status: response.status, headers })
 }
@@ -101,12 +121,18 @@ export async function runApp(request: Request, env: Env, ctx: ExecutionContext, 
 export const api = new Hono<{ Bindings: Env }>()
 
 api.get('/', (c) =>
-  c.text(`Perl Deploy\n\n  PERL_DEPLOY_URL=${new URL(c.req.url).origin} PERL_DEPLOY_TOKEN=... npx perl-deploy app.psgi\n`),
+  c.text(
+    `Perl Deploy\n\n  PERL_DEPLOY_URL=${new URL(c.req.url).origin} PERL_DEPLOY_TOKEN=... npx perl-deploy app.psgi\n`
+  )
 )
 
 // Everything below needs `Authorization: Bearer <DEPLOY_TOKEN>`
 api.use('/__*', async (c, next) => {
-  if (!c.env.DEPLOY_TOKEN) return c.json({ error: 'The server has no DEPLOY_TOKEN. Set one with: wrangler secret put DEPLOY_TOKEN' }, 500)
+  if (!c.env.DEPLOY_TOKEN)
+    return c.json(
+      { error: 'The server has no DEPLOY_TOKEN. Set one with: wrangler secret put DEPLOY_TOKEN' },
+      500
+    )
   if (!(await sameText(c.req.header('authorization') ?? '', `Bearer ${c.env.DEPLOY_TOKEN}`)))
     return c.json({ error: 'Invalid deploy token' }, 401)
   return next()
@@ -134,15 +160,30 @@ api.put('/__deploy/:name', async (c) => {
 
   const { version } = await store(c.env, name).deploy(bundle)
   await registry(c.env).add(name)
-  const deployed: Deployed = { name, version, url: appUrl(new URL(c.req.url), name, c.env.BASE_DOMAIN) }
+  const deployed: Deployed = {
+    name,
+    version,
+    url: appUrl(new URL(c.req.url), name, c.env.BASE_DOMAIN),
+  }
 
   // Load the app once. This reports compile errors now, and Perl is warm when the first visitor comes.
   // The app stays deployed even if it fails to load
-  const check = await callApp(c.env, name, new Request('https://check.invalid/', { headers: { [CHECK_HEADER]: '1' } }))
+  const check = await callApp(
+    c.env,
+    name,
+    new Request('https://check.invalid/', { headers: { [CHECK_HEADER]: '1' } })
+  )
   const error = check?.headers.get(ERROR_HEADER)
   if (error) {
     deployed.error = decodeURIComponent(error)
-    await store(c.env, name).log({ method: 'DEPLOY', path: bundle.entry, status: 500, ms: 0, error: deployed.error, output: null })
+    await store(c.env, name).log({
+      method: 'DEPLOY',
+      path: bundle.entry,
+      status: 500,
+      ms: 0,
+      error: deployed.error,
+      output: null,
+    })
   }
   return c.json(deployed)
 })
@@ -150,10 +191,12 @@ api.put('/__deploy/:name', async (c) => {
 function validate({ entry, files, cgi }: Bundle): string | null {
   if (!files || typeof files !== 'object') return 'No files'
   for (const [path, body] of Object.entries(files)) {
-    if (typeof body !== 'string' || path.startsWith('/') || path.split('/').includes('..')) return `This file cannot be deployed: ${path}`
+    if (typeof body !== 'string' || path.startsWith('/') || path.split('/').includes('..'))
+      return `This file cannot be deployed: ${path}`
   }
   if (cgi) return Object.keys(files).some((path) => path.endsWith('.cgi')) ? null : 'No .cgi files'
-  if (typeof entry !== 'string' || !ENTRY_PATTERN.test(entry) || !(entry in files)) return 'The entry file is not in files'
+  if (typeof entry !== 'string' || !ENTRY_PATTERN.test(entry) || !(entry in files))
+    return 'The entry file is not in files'
   return null
 }
 
@@ -189,7 +232,8 @@ api.get('/__apps/:name', async (c) => {
 
 api.delete('/__apps/:name', async (c) => {
   const name = c.req.param('name')
-  if (!NAME_PATTERN.test(name) || !(await store(c.env, name).meta())) return c.json({ error: `${name} is not deployed` }, 404)
+  if (!NAME_PATTERN.test(name) || !(await store(c.env, name).meta()))
+    return c.json({ error: `${name} is not deployed` }, 404)
   await store(c.env, name).destroy()
   await registry(c.env).remove(name)
   return c.json({ deleted: name })
@@ -198,9 +242,12 @@ api.delete('/__apps/:name', async (c) => {
 // `perl-deploy tail` polls this once a second, with the ID of the last entry it has seen
 api.get('/__logs/:name', async (c) => {
   const name = c.req.param('name')
-  if (!NAME_PATTERN.test(name) || !(await store(c.env, name).meta())) return c.json({ error: `${name} is not deployed` }, 404)
+  if (!NAME_PATTERN.test(name) || !(await store(c.env, name).meta()))
+    return c.json({ error: `${name} is not deployed` }, 404)
   const after = c.req.query('after')
-  return c.json({ entries: await store(c.env, name).logs(after === undefined ? undefined : Number(after)) })
+  return c.json({
+    entries: await store(c.env, name).logs(after === undefined ? undefined : Number(after)),
+  })
 })
 
 api.notFound((c) => c.text('Not Found\n', 404))

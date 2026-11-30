@@ -14,26 +14,40 @@ async function fetchApps(server: Server, all: boolean): Promise<ListedApp[]> {
   return apps.sort((a, b) => b.deployedAt - a.deployedAt)
 }
 
-const notes = (app: ListedApp) => (app.owner ? dim(`  (${app.owner})`) : '') + (app.failing ? color(31, '  (failing)') : '')
+const notes = (app: ListedApp) =>
+  (app.owner ? dim(`  (${app.owner})`) : '') + (app.failing ? color(31, '  (failing)') : '')
 
 export async function list(server: Server, all: boolean) {
   const apps = await fetchApps(server, all)
   banner(server.url)
   if (apps.length === 0) return console.log('No apps deployed yet')
   const head = ['NAME', 'VER', 'DEPLOYED', 'LAST HIT', 'HITS', 'URL']
-  const rows = apps.map((app) => [app.name, `v${app.version}`, ago(app.deployedAt), ago(app.lastAccessAt), String(app.hits), app.url])
+  const rows = apps.map((app) => [
+    app.name,
+    `v${app.version}`,
+    ago(app.deployedAt),
+    ago(app.lastAccessAt),
+    String(app.hits),
+    app.url,
+  ])
   const widths = head.map((title, i) => Math.max(title.length, ...rows.map((row) => row[i].length)))
-  const line = (cells: string[]) => cells.map((cell, i) => (i === cells.length - 1 ? cell : cell.padEnd(widths[i]))).join('  ')
+  const line = (cells: string[]) =>
+    cells.map((cell, i) => (i === cells.length - 1 ? cell : cell.padEnd(widths[i]))).join('  ')
   console.log(dim(line(head)))
   rows.forEach((row, i) => console.log(line(row) + notes(apps[i])))
-  console.log(dim(`\n${apps.length} ${apps.length === 1 ? 'app' : 'apps'}. Delete with: perl-deploy delete`))
+  console.log(
+    dim(`\n${apps.length} ${apps.length === 1 ? 'app' : 'apps'}. Delete with: perl-deploy delete`)
+  )
 }
 
 /** Deletes apps. What they wrote is gone for good, so this asks first unless `yes` is set. */
 export async function remove(server: Server, names: string[], yes: boolean) {
   if (!yes) {
-    if (!process.stdin.isTTY) throw new Error('Refusing to delete without confirmation. Pass -y to skip the prompt')
-    const answer = await ask(`Delete ${names.join(', ')}? Files and data cannot be restored. [y/N] `)
+    if (!process.stdin.isTTY)
+      throw new Error('Refusing to delete without confirmation. Pass -y to skip the prompt')
+    const answer = await ask(
+      `Delete ${names.join(', ')}? Files and data cannot be restored. [y/N] `
+    )
     if (!/^y(es)?$/i.test(answer)) return console.log('Cancelled')
   }
   for (const name of names) {
@@ -54,18 +68,24 @@ export async function remove(server: Server, names: string[], yes: boolean) {
  */
 export async function pickApps(server: Server, all: boolean): Promise<string[] | null> {
   const out = process.stdout
-  if (!process.stdin.isTTY || !out.isTTY) throw new Error('delete requires an app name\n  Run perl-deploy list to see your apps')
+  if (!process.stdin.isTTY || !out.isTTY)
+    throw new Error('delete requires an app name\n  Run perl-deploy list to see your apps')
   const apps = await fetchApps(server, all)
   banner(server.url)
   if (apps.length === 0) {
     console.log('No apps deployed yet')
     return null
   }
-  const cells = apps.map((app) => [app.name, `v${app.version}`, ago(app.deployedAt), `${app.hits} hits`])
+  const cells = apps.map((app) => [
+    app.name,
+    `v${app.version}`,
+    ago(app.deployedAt),
+    `${app.hits} hits`,
+  ])
   const widths = [0, 1, 2].map((i) => Math.max(...cells.map((row) => row[i].length)))
   const rows = cells.map(
     (row, i) =>
-      `${row[0].padEnd(widths[0])}  ${dim(`${row[1].padEnd(widths[1])}  ${row[2].padEnd(widths[2])}  ${row[3]}`)}${notes(apps[i])}`,
+      `${row[0].padEnd(widths[0])}  ${dim(`${row[1].padEnd(widths[1])}  ${row[2].padEnd(widths[2])}  ${row[3]}`)}${notes(apps[i])}`
   )
 
   const picked = new Set<number>()
@@ -77,10 +97,14 @@ export async function pickApps(server: Server, all: boolean): Promise<string[] |
     top = Math.max(Math.min(top, cursor), cursor - height + 1)
     const lines = [color(1, 'Select apps to delete')]
     for (let i = top; i < Math.min(apps.length, top + height); i++) {
-      lines.push(`${i === cursor ? color(36, '>') : ' '} ${picked.has(i) ? color(31, '◉') : dim('◯')} ${rows[i]}`)
+      lines.push(
+        `${i === cursor ? color(36, '>') : ' '} ${picked.has(i) ? color(31, '◉') : dim('◯')} ${rows[i]}`
+      )
     }
     const range = apps.length > height ? ` · ${top + 1}-${top + height} of ${apps.length}` : ''
-    lines.push(dim(`  ${picked.size} selected${range} · space: select · a: all · enter: delete · q: cancel`))
+    lines.push(
+      dim(`  ${picked.size} selected${range} · space: select · a: all · enter: delete · q: cancel`)
+    )
     if (drawn) out.write(`\x1b[${drawn}A`)
     out.write(lines.map((line) => `\r\x1b[2K${line}\n`).join(''))
     drawn = lines.length
@@ -99,7 +123,8 @@ export async function pickApps(server: Server, all: boolean): Promise<string[] |
       } else if (key === 'a') {
         if (picked.size === apps.length) picked.clear()
         else apps.forEach((_, i) => picked.add(i))
-      } else if (key === '\r' || key === '\n') return finish([...picked].sort((a, b) => a - b).map((i) => apps[i].name))
+      } else if (key === '\r' || key === '\n')
+        return finish([...picked].sort((a, b) => a - b).map((i) => apps[i].name))
       else if (key === 'q' || key === '\x1b' || key === '\x03') return finish(null)
       draw()
     }
@@ -128,7 +153,7 @@ export async function tail(server: Server, requestedName?: string) {
     const { entries } = await call<{ entries: LogEntry[] }>(
       server,
       'GET',
-      `/__logs/${encodeURIComponent(name)}${after === undefined ? '' : `?after=${after}`}`,
+      `/__logs/${encodeURIComponent(name)}${after === undefined ? '' : `?after=${after}`}`
     )
     return entries
   }

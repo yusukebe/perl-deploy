@@ -37,7 +37,7 @@ function addTree(
   dir: string,
   prefix: string,
   skip: (name: string, top: boolean) => boolean = () => false,
-  top = true,
+  top = true
 ): number {
   let bytes = 0
   for (const item of readdirSync(dir, { withFileTypes: true })) {
@@ -61,12 +61,15 @@ export function collectApp(root: string, entry: string, include: string[] = []):
   for (const target of new Set([entry, ...DEFAULT_INCLUDE, ...include])) {
     const path = resolve(root, target)
     const name = relative(root, path).split(sep).join('/')
-    if (name.startsWith('..')) throw new Error(`Cannot include a path outside the app directory: ${target}`)
+    if (name.startsWith('..'))
+      throw new Error(`Cannot include a path outside the app directory: ${target}`)
     if (!existsSync(path)) {
-      if (include.includes(target)) throw new Error(`${target}, listed in "include" of ${APP_CONFIG}, was not found`)
+      if (include.includes(target))
+        throw new Error(`${target}, listed in "include" of ${APP_CONFIG}, was not found`)
       continue
     }
-    if (statSync(path).isDirectory()) bytes += addTree(files, path, `${name}/`, (item) => item.startsWith('.') || SKIP.has(item))
+    if (statSync(path).isDirectory())
+      bytes += addTree(files, path, `${name}/`, (item) => item.startsWith('.') || SKIP.has(item))
     else {
       const data = readFileSync(path)
       files[name] = data.toString('base64')
@@ -79,7 +82,9 @@ export function collectApp(root: string, entry: string, include: string[] = []):
 /** A CGI app: the whole directory, including files like .htaccess. */
 export function collectDirectory(root: string): Collected {
   const files: Files = {}
-  const bytes = addTree(files, root, '', (item) => ['.git', '.DS_Store', 'node_modules', APP_CONFIG].includes(item))
+  const bytes = addTree(files, root, '', (item) =>
+    ['.git', '.DS_Store', 'node_modules', APP_CONFIG].includes(item)
+  )
   return { files, bytes }
 }
 
@@ -96,7 +101,8 @@ export function collectZip(zipPath: string): Collected & { top: string | null } 
   const count = zip.readUInt16LE(end + 10)
   let offset = zip.readUInt32LE(end + 16)
 
-  const entries: { path: string; method: number; packed: number; size: number; local: number }[] = []
+  const entries: { path: string; method: number; packed: number; size: number; local: number }[] =
+    []
   let bytes = 0
   for (let n = 0; n < count; n++) {
     if (zip.readUInt32LE(offset) !== 0x02014b50) throw new Error(`${zipPath} is corrupted`)
@@ -112,24 +118,30 @@ export function collectZip(zipPath: string): Collected & { top: string | null } 
 
     const parts = path.split('/')
     if (path.endsWith('/')) continue // a directory
-    if (parts.includes('..') || path.startsWith('/')) throw new Error(`${zipPath} contains an unsafe path: ${path}`)
+    if (parts.includes('..') || path.startsWith('/'))
+      throw new Error(`${zipPath} contains an unsafe path: ${path}`)
     if (parts.some((part) => ['__MACOSX', '.DS_Store', '.git'].includes(part))) continue
     if (encrypted) throw new Error(`${zipPath} is encrypted`)
-    if (method !== 0 && method !== 8) throw new Error(`Unsupported compression method in ${zipPath}: ${path}`)
+    if (method !== 0 && method !== 8)
+      throw new Error(`Unsupported compression method in ${zipPath}: ${path}`)
     // Check the size before unpacking anything
     bytes += size
-    if (bytes > MAX_BYTES) throw new Error(`The unzipped files are over the ${MAX_BYTES / 1024 / 1024}MB limit`)
+    if (bytes > MAX_BYTES)
+      throw new Error(`The unzipped files are over the ${MAX_BYTES / 1024 / 1024}MB limit`)
     entries.push({ path, method, packed, size, local })
   }
 
   const tops = new Set(entries.map((entry) => entry.path.split('/')[0]))
-  const top = tops.size === 1 && entries.every((entry) => entry.path.includes('/')) ? [...tops][0] : null
+  const top =
+    tops.size === 1 && entries.every((entry) => entry.path.includes('/')) ? [...tops][0] : null
 
   const files: Files = {}
   for (const entry of entries) {
-    const start = entry.local + 30 + zip.readUInt16LE(entry.local + 26) + zip.readUInt16LE(entry.local + 28)
+    const start =
+      entry.local + 30 + zip.readUInt16LE(entry.local + 26) + zip.readUInt16LE(entry.local + 28)
     const raw = zip.subarray(start, start + entry.packed)
-    const data = entry.method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: entry.size || 1 })
+    const data =
+      entry.method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: entry.size || 1 })
     files[top ? entry.path.slice(top.length + 1) : entry.path] = data.toString('base64')
   }
   return { files, bytes, top }
@@ -148,16 +160,21 @@ export function collectModules({ dir, base, local }: ModuleDir): Collected & { n
     throw new Error(
       local
         ? `${dir}/lib/perl5 does not exist. -L takes the directory you gave to cpanm -L (to add a module directory itself, use -I ${dir})`
-        : `No such directory: ${dir}`,
+        : `No such directory: ${dir}`
     )
   }
-  const archname = spawnSync('perl', ['-MConfig', '-e', 'print $Config{archname}'], { encoding: 'utf8' }).stdout || ''
-  const isArchDir = (name: string) => name === archname || /^(darwin|linux|x86_64|aarch64|arm64|i[3-6]86|MSWin32|amd64)[-\w.]*$/.test(name)
+  const archname =
+    spawnSync('perl', ['-MConfig', '-e', 'print $Config{archname}'], { encoding: 'utf8' }).stdout ||
+    ''
+  const isArchDir = (name: string) =>
+    name === archname ||
+    /^(darwin|linux|x86_64|aarch64|arm64|i[3-6]86|MSWin32|amd64)[-\w.]*$/.test(name)
   const native: string[] = []
   const findNative = (path: string) => {
     for (const item of readdirSync(path, { withFileTypes: true })) {
       if (item.isDirectory()) findNative(join(path, item.name))
-      else if (/\.(bundle|so|dll|dylib)$/.test(item.name)) native.push(item.name.replace(/\.[^.]+$/, ''))
+      else if (/\.(bundle|so|dll|dylib)$/.test(item.name))
+        native.push(item.name.replace(/\.[^.]+$/, ''))
     }
   }
   const files: Files = {}
@@ -192,11 +209,21 @@ export type Dependencies = Collected & { modules: string[]; native: string[] }
  * all of Mojolicious/), so that plugins loaded later and non-.pm files like templates are not missed.
  * `moduleDirs` are directories that are deployed as a whole anyway.
  */
-export function collectDependencies(root: string, entry: string, moduleDirs: string[]): Dependencies | { skipped: string } {
+export function collectDependencies(
+  root: string,
+  entry: string,
+  moduleDirs: string[]
+): Dependencies | { skipped: string } {
   const include = ['-Ilib', ...moduleDirs.map((dir) => `-I${dir}`)]
-  const result = spawnSync('perl', [...include, '-e', TRACE_SCRIPT, entry], { cwd: root, encoding: 'utf8' })
+  const result = spawnSync('perl', [...include, '-e', TRACE_SCRIPT, entry], {
+    cwd: root,
+    encoding: 'utf8',
+  })
   if (result.error) return { skipped: 'the perl command was not found' }
-  if (result.status !== 0) return { skipped: `local perl could not load ${entry}:\n    ${result.stderr.trim().split('\n')[0]}` }
+  if (result.status !== 0)
+    return {
+      skipped: `local perl could not load ${entry}:\n    ${result.stderr.trim().split('\n')[0]}`,
+    }
 
   const core: string[] = []
   const arch: string[] = []
@@ -207,7 +234,8 @@ export function collectDependencies(root: string, entry: string, moduleDirs: str
     else if (kind === 'arch') arch.push(a)
     else if (kind === 'inc' && b) loaded.push([a, b])
   }
-  const under = (path: string, dirs: string[]) => dirs.some((dir) => path === dir || path.startsWith(dir + sep))
+  const under = (path: string, dirs: string[]) =>
+    dirs.some((dir) => path === dir || path.startsWith(dir + sep))
 
   const files: Files = {}
   const modules: string[] = []
@@ -234,7 +262,8 @@ export function collectDependencies(root: string, entry: string, moduleDirs: str
     const incDir = path.slice(0, -name.length)
     if (existsSync(join(incDir, `${top}.pm`))) add(join(incDir, `${top}.pm`), `${top}.pm`)
     const tree = join(incDir, top)
-    if (existsSync(tree) && statSync(tree).isDirectory()) bytes += addTree(files, tree, `local/lib/perl5/${top}/`)
+    if (existsSync(tree) && statSync(tree).isDirectory())
+      bytes += addTree(files, tree, `local/lib/perl5/${top}/`)
   }
   return { files, bytes, modules, native }
 }

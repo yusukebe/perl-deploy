@@ -31,5 +31,13 @@ export default defineConfig({
   ],
 
   test: { include: ['test/**/*.test.ts'] },
-  fmt: { semi: false, singleQuote: true, printWidth: 140 },
+  fmt: {
+    printWidth: 100,
+    trailingComma: 'es5',
+    tabWidth: 2,
+    semi: false,
+    singleQuote: true,
+    jsxSingleQuote: true,
+    endOfLine: 'lf',
+  },
 })

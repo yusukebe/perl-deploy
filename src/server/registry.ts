@@ -5,11 +5,17 @@ import type { Env } from './env'
 export class Registry extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
-    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS apps (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)')
+    ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS apps (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)'
+    )
   }
 
   add(name: string) {
-    this.ctx.storage.sql.exec('INSERT OR IGNORE INTO apps (name, created_at) VALUES (?, ?)', name, Date.now())
+    this.ctx.storage.sql.exec(
+      'INSERT OR IGNORE INTO apps (name, created_at) VALUES (?, ?)',
+      name,
+      Date.now()
+    )
   }
 
   remove(name: string) {

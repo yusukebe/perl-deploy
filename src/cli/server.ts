@@ -33,8 +33,15 @@ export function writeJson(path: string, value: unknown) {
 
 export function loadServer(): Server {
   const config = readJson<{ url: string; token: string }>(CONFIG_FILE)
-  const url = (process.env.PERL_DEPLOY_URL ?? config.url ?? 'https://perl-deploy.dev').replace(/\/+$/, '')
-  const from = process.env.PERL_DEPLOY_URL ? 'the PERL_DEPLOY_URL environment variable' : config.url ? CONFIG_FILE : 'the default'
+  const url = (process.env.PERL_DEPLOY_URL ?? config.url ?? 'https://perl-deploy.dev').replace(
+    /\/+$/,
+    ''
+  )
+  const from = process.env.PERL_DEPLOY_URL
+    ? 'the PERL_DEPLOY_URL environment variable'
+    : config.url
+      ? CONFIG_FILE
+      : 'the default'
   const token = process.env.PERL_DEPLOY_TOKEN ?? config.token
   return { url, from, authorization: token ? `Bearer ${token}` : `Guest ${guestId()}` }
 }
@@ -66,13 +73,22 @@ const RETRY_CODES = new Set([
   'ENOTFOUND',
   'EAI_AGAIN',
 ])
-const errorCode = (error: unknown): string | undefined => (error as { cause?: { code?: string } }).cause?.code
+const errorCode = (error: unknown): string | undefined =>
+  (error as { cause?: { code?: string } }).cause?.code
 
 /** Calls the server's API and returns the JSON it answers with. Throws with the server's error message. */
-export async function call<T>(server: Server, method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(
+  server: Server,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<T> {
   const init = {
     method,
-    headers: { authorization: server.authorization, ...(body ? { 'content-type': 'application/json' } : {}) },
+    headers: {
+      authorization: server.authorization,
+      ...(body ? { 'content-type': 'application/json' } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   }
   let response: Response
@@ -88,11 +104,13 @@ export async function call<T>(server: Server, method: string, path: string, body
       }
       // Node only says "fetch failed". Add where we tried to connect and why it failed
       throw new Error(
-        `Cannot connect to ${server.url} (${errorCode(error) ?? (error as Error).message})\n  The URL comes from ${server.from}`,
+        `Cannot connect to ${server.url} (${errorCode(error) ?? (error as Error).message})\n  The URL comes from ${server.from}`
       )
     }
   }
-  const result = (await response.json().catch(() => ({ error: `HTTP ${response.status}` }))) as T & { error?: string }
+  const result = (await response
+    .json()
+    .catch(() => ({ error: `HTTP ${response.status}` }))) as T & { error?: string }
   if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`)
   return result
 }
