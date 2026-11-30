@@ -80,6 +80,16 @@ test('a Perl error becomes a 500, and the message goes to the log, not to the vi
   await cli('delete', 'broken', '--yes')
 })
 
+test('an app that fails to load is still deployed, and is listed as failing with no hits', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'perl-deploy-test-'))
+  writeFileSync(join(dir, 'app.psgi'), 'sub { syntax error')
+  const failed = await cli(join(dir, 'app.psgi'), '--name', 'unloadable').catch((error) => error)
+  expect(failed.stderr).toContain('the app failed to load')
+
+  expect(await cli('list')).toMatch(/unloadable\s+v1\s+\S+( ago)?\s+-\s+0\s.*\(failing\)/)
+  await cli('delete', 'unloadable', '--yes')
+})
+
 test('the API refuses requests without the deploy token', async () => {
   expect((await fetch(`${url}/__apps`)).status).toBe(401)
 })

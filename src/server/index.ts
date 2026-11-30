@@ -176,14 +176,15 @@ api.put('/__deploy/:name', async (c) => {
   const error = check?.headers.get(ERROR_HEADER)
   if (error) {
     deployed.error = decodeURIComponent(error)
-    await store(c.env, name).log({
+    const entry = {
       method: 'DEPLOY',
       path: bundle.entry,
       status: 500,
       ms: 0,
       error: deployed.error,
       output: null,
-    })
+    }
+    await store(c.env, name).log(entry, false)
   }
   return c.json(deployed)
 })
