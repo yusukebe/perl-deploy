@@ -76,8 +76,23 @@ type Args = {
 }
 
 export function parseArgs(argv: string[]): Args {
-  const args: Args = { command: 'deploy', paths: [], cgi: false, open: false, all: false, yes: false, moduleDirs: [] }
-  const commands: Record<string, string> = { deploy: 'deploy', list: 'list', ls: 'list', delete: 'delete', rm: 'delete', tail: 'tail' }
+  const args: Args = {
+    command: 'deploy',
+    paths: [],
+    cgi: false,
+    open: false,
+    all: false,
+    yes: false,
+    moduleDirs: [],
+  }
+  const commands: Record<string, string> = {
+    deploy: 'deploy',
+    list: 'list',
+    ls: 'list',
+    delete: 'delete',
+    rm: 'delete',
+    tail: 'tail',
+  }
   if (argv[0] in commands) args.command = commands[argv.shift()!]
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]

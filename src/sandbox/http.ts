@@ -17,7 +17,10 @@ export type PsgiRequest = {
 // The request travels to Perl inside a piece of Perl source. 1 MiB works; 4 MiB runs out of memory
 const MAX_BODY_BYTES = 1024 * 1024
 
-export async function toPsgi(request: Request, base: string): Promise<{ psgi: PsgiRequest; body: Uint8Array }> {
+export async function toPsgi(
+  request: Request,
+  base: string
+): Promise<{ psgi: PsgiRequest; body: Uint8Array }> {
   const url = new URL(request.url)
   const body = new Uint8Array(await request.arrayBuffer())
   if (body.length > MAX_BODY_BYTES) throw new RangeError('Request body is too large')
@@ -45,9 +48,15 @@ export async function toPsgi(request: Request, base: string): Promise<{ psgi: Ps
 /** `output` is what psgi.pl returns: a line of JSON with the status and the headers, then the body as hex. */
 export function toResponse(output: string): Response {
   const newline = output.indexOf('\n')
-  const { status, headers } = JSON.parse(output.slice(0, newline)) as { status: number; headers: string[] }
+  const { status, headers } = JSON.parse(output.slice(0, newline)) as {
+    status: number
+    headers: string[]
+  }
   const result = new Headers()
   for (let i = 0; i < headers.length; i += 2) result.append(headers[i], headers[i + 1])
   const noBody = [101, 204, 205, 304].includes(status)
-  return new Response(noBody ? null : Uint8Array.fromHex(output.slice(newline + 1)), { status, headers: result })
+  return new Response(noBody ? null : Uint8Array.fromHex(output.slice(newline + 1)), {
+    status,
+    headers: result,
+  })
 }

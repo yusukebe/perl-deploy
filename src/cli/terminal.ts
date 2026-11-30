@@ -6,7 +6,8 @@ import { version } from '../../package.json'
 export const interactive = () => !!process.stdin.isTTY && !!process.stdout.isTTY && !process.env.CI
 
 /** Wraps text in an ANSI color code, unless the output is piped. */
-export const color = (code: number | string, text: unknown) => (process.stdout.isTTY ? `\x1b[${code}m${text}\x1b[0m` : String(text))
+export const color = (code: number | string, text: unknown) =>
+  process.stdout.isTTY ? `\x1b[${code}m${text}\x1b[0m` : String(text)
 export const dim = (text: unknown) => color(2, text)
 
 // Not ✔ and ✘: some terminal fonts show those as other characters
@@ -27,7 +28,10 @@ export function spinner(text: string): () => void {
   if (!process.stdout.isTTY) return () => {}
   const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
   let i = 0
-  const draw = () => process.stdout.write(`\r\x1b[2K  ${color(36, frames[i++ % frames.length])} ${text} ${dim('...')}`)
+  const draw = () =>
+    process.stdout.write(
+      `\r\x1b[2K  ${color(36, frames[i++ % frames.length])} ${text} ${dim('...')}`
+    )
   draw()
   const timer = setInterval(draw, 80)
   return () => {
@@ -47,7 +51,9 @@ export async function ask(question: string): Promise<string> {
 export async function readKey(): Promise<string> {
   process.stdin.setRawMode(true)
   process.stdin.resume()
-  const key = await new Promise<string>((done) => process.stdin.once('data', (data) => done(data.toString())))
+  const key = await new Promise<string>((done) =>
+    process.stdin.once('data', (data) => done(data.toString()))
+  )
   process.stdin.setRawMode(false)
   process.stdin.pause()
   return key
@@ -73,6 +79,8 @@ export function openBrowser(url: string) {
         ? ['cmd', '/c', 'start', '']
         : ['xdg-open']
   const child = spawn(command, [...args, url], { stdio: 'ignore', detached: true })
-  child.on('error', (error) => console.error(`perl-deploy: could not open the browser (${error.message})`))
+  child.on('error', (error) =>
+    console.error(`perl-deploy: could not open the browser (${error.message})`)
+  )
   child.unref()
 }

@@ -43,7 +43,10 @@ export function routeCgi(pathname: string, files: Files): Route {
     const index = (path ? path + '/' : '') + 'index.html'
     if (!files[index]) return { response: new Response('Not Found\n', { status: 404 }) }
     // Relative links in the page only work when the directory URL ends with a slash
-    if (!pathname.endsWith('/')) return { response: new Response(null, { status: 301, headers: { location: pathname + '/' } }) }
+    if (!pathname.endsWith('/'))
+      return {
+        response: new Response(null, { status: 301, headers: { location: pathname + '/' } }),
+      }
     path = index
   }
   if (denied(path, files)) return forbidden()

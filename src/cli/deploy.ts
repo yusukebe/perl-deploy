@@ -24,7 +24,8 @@ const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`
 const nameFrom = (text: string) => text.toLowerCase().replace(/[^a-z0-9-]+/g, '-')
 
 function checkSize(bytes: number) {
-  if (bytes > MAX_BYTES) throw new Error(`The app is ${megabytes(bytes)}, over the ${megabytes(MAX_BYTES)} limit`)
+  if (bytes > MAX_BYTES)
+    throw new Error(`The app is ${megabytes(bytes)}, over the ${megabytes(MAX_BYTES)} limit`)
 }
 
 /** For messages: relative inside the current directory, otherwise absolute with ~ for home. */
@@ -37,7 +38,9 @@ function displayPath(path: string): string {
 
 const warnNative = (modules: string[]) =>
   modules.length > 0 &&
-  console.warn(`! XS modules cannot be bundled and will not work once deployed: ${[...new Set(modules)].slice(0, 5).join(', ')}`)
+  console.warn(
+    `! XS modules cannot be bundled and will not work once deployed: ${[...new Set(modules)].slice(0, 5).join(', ')}`
+  )
 
 /** Adds the directories given with -I / -L. Earlier ones win. Returns the bytes added. */
 function addModuleDirs(files: Files, moduleDirs: ModuleDir[]): number {
@@ -46,7 +49,9 @@ function addModuleDirs(files: Files, moduleDirs: ModuleDir[]): number {
     const found = collectModules(moduleDir)
     for (const [path, body] of Object.entries(found.files)) files[path] ??= body
     bytes += found.bytes
-    console.log(`  Bundled ${displayPath(moduleDir.base)} (${Object.keys(found.files).length} files ${(found.bytes / 1024).toFixed(0)}KB)`)
+    console.log(
+      `  Bundled ${displayPath(moduleDir.base)} (${Object.keys(found.files).length} files ${(found.bytes / 1024).toFixed(0)}KB)`
+    )
     warnNative(found.native)
   }
   return bytes
@@ -61,7 +66,9 @@ export async function deployPsgi(server: Server, app: string, options: DeployOpt
   const { files, bytes: appBytes } = collectApp(root, entry, config.include)
   const native = Object.keys(files).filter((file) => NATIVE_PATTERN.test(file))
   if (native.length > 0)
-    console.warn(`! Found files that look like XS modules. They will not work once deployed: ${native.slice(0, 3).join(', ')}`)
+    console.warn(
+      `! Found files that look like XS modules. They will not work once deployed: ${native.slice(0, 3).join(', ')}`
+    )
 
   // -I / -L, plus local/ next to the app (where `cpanm -L local` installs) without being asked
   const moduleDirs = [...options.moduleDirs]
@@ -76,16 +83,19 @@ export async function deployPsgi(server: Server, app: string, options: DeployOpt
     const deps = collectDependencies(
       root,
       entry,
-      moduleDirs.map((dir) => resolve(dir.base)),
+      moduleDirs.map((dir) => resolve(dir.base))
     )
-    if ('skipped' in deps) console.warn(`! Dependencies were not bundled because they could not be detected: ${deps.skipped}`)
+    if ('skipped' in deps)
+      console.warn(
+        `! Dependencies were not bundled because they could not be detected: ${deps.skipped}`
+      )
     else {
       for (const [file, body] of Object.entries(deps.files)) files[file] ??= body
       bytes += deps.bytes
       const tops = [...new Set(deps.modules.map((module) => module.split('::')[0]))]
       if (tops.length > 0)
         console.log(
-          `  Bundled dependencies: ${tops.slice(0, 8).join(', ')}${tops.length > 8 ? ', ...' : ''} (${(deps.bytes / 1024).toFixed(0)}KB)`,
+          `  Bundled dependencies: ${tops.slice(0, 8).join(', ')}${tops.length > 8 ? ', ...' : ''} (${(deps.bytes / 1024).toFixed(0)}KB)`
         )
       warnNative(deps.native)
     }
@@ -93,7 +103,13 @@ export async function deployPsgi(server: Server, app: string, options: DeployOpt
   checkSize(bytes)
 
   const name = options.name ?? config.name ?? nameFrom(basename(root))
-  await send(server, name, path, { entry, files, persist: !!config.persist }, { label: entry, bytes, open: options.open })
+  await send(
+    server,
+    name,
+    path,
+    { entry, files, persist: !!config.persist },
+    { label: entry, bytes, open: options.open }
+  )
 }
 
 /** `app` is a directory of CGI scripts, or a zip of one. */
@@ -101,24 +117,27 @@ export async function deployCgi(server: Server, app: string, options: DeployOpti
   const path = resolve(app)
   if (!existsSync(path)) throw new Error(`${app} was not found`)
   const zipped = statSync(path).isFile() && /\.zip$/i.test(path)
-  if (!zipped && !statSync(path).isDirectory()) throw new Error(`${app} is neither a directory nor a zip file`)
+  if (!zipped && !statSync(path).isDirectory())
+    throw new Error(`${app} is neither a directory nor a zip file`)
 
   const zip = zipped ? collectZip(path) : null
   const { files, bytes } = zip ?? collectDirectory(path)
-  if (!Object.keys(files).some((file) => file.endsWith('.cgi'))) throw new Error(`No .cgi files in ${app}`)
+  if (!Object.keys(files).some((file) => file.endsWith('.cgi')))
+    throw new Error(`No .cgi files in ${app}`)
   // The directory name: of the directory itself, of the one inside the zip, or else the zip's file name
   const directory = zip ? (zip.top ?? basename(path).replace(/\.zip$/i, '')) : basename(path)
   const total = bytes + addModuleDirs(files, options.moduleDirs)
   checkSize(total)
 
-  const name = options.name ?? (zipped ? undefined : loadAppConfig(path).name) ?? nameFrom(directory)
+  const name =
+    options.name ?? (zipped ? undefined : loadAppConfig(path).name) ?? nameFrom(directory)
   const label = zipped ? `${basename(path)} (CGI)` : `${directory}/ (CGI)`
   await send(
     server,
     name,
     path,
     { entry: '', files, cgi: true },
-    { label, bytes: total, open: options.open, scripts: cgiScripts(files, directory) },
+    { label, bytes: total, open: options.open, scripts: cgiScripts(files, directory) }
   )
 }
 
@@ -144,7 +163,9 @@ function cgiScripts(files: Files, directory: string): string[] {
   }
   return Object.keys(files)
     .filter((file) => file.endsWith('.cgi') && text(file).startsWith('#!') && !denied(file))
-    .sort((a, b) => rank(a) - rank(b) || a.split('/').length - b.split('/').length || a.localeCompare(b))
+    .sort(
+      (a, b) => rank(a) - rank(b) || a.split('/').length - b.split('/').length || a.localeCompare(b)
+    )
 }
 
 /**
@@ -176,7 +197,10 @@ function listing(files: Files, scripts: string[]): string[] {
     if (file === index) return `     ${color('1;36', file)} ${dim('← top page')}`
     return `     ${file}`
   }
-  return [...top.map(line), ...[...dirs].map(([dir, count]) => dim(`     ${dir}/ (${count} files)`))]
+  return [
+    ...top.map(line),
+    ...[...dirs].map(([dir, count]) => dim(`     ${dir}/ (${count} files)`)),
+  ]
 }
 
 /**
@@ -188,18 +212,22 @@ async function chooseName(server: Server, name: string, source: string): Promise
   for (;;) {
     let overwritable = false
     if (!NAME_PATTERN.test(name)) {
-      console.log(`  ${color('1;33', '!')} ${color(1, name)} cannot be used ${dim('(a-z, 0-9 and -, starting with a letter, up to 40)')}`)
+      console.log(
+        `  ${color('1;33', '!')} ${color(1, name)} cannot be used ${dim('(a-z, 0-9 and -, starting with a letter, up to 40)')}`
+      )
     } else {
       if (origin(server, name) === source) return name
       type Existing = { version: number; deployedAt: number; mine?: boolean }
       const existing = await call<Existing>(server, 'GET', `/__apps/${name}`).catch(() => null)
       if (!existing) return name
       console.log(
-        `  ${color('1;33', '!')} ${color(1, name)} is already taken ${dim(`(v${existing.version}, deployed ${ago(existing.deployedAt)})`)}`,
+        `  ${color('1;33', '!')} ${color(1, name)} is already taken ${dim(`(v${existing.version}, deployed ${ago(existing.deployedAt)})`)}`
       )
       overwritable = existing.mine !== false // a server with several users says when the app is someone else's
     }
-    const answer = await ask(`  ${color('1;36', '?')} Another name ${dim(overwritable ? '(Enter to overwrite)' : '')}: `)
+    const answer = await ask(
+      `  ${color('1;36', '?')} Another name ${dim(overwritable ? '(Enter to overwrite)' : '')}: `
+    )
     if (!answer && overwritable) return name
     if (answer) name = answer
   }
@@ -207,11 +235,22 @@ async function chooseName(server: Server, name: string, source: string): Promise
 
 type Report = { label: string; bytes: number; open: boolean; scripts?: string[] }
 
-async function send(server: Server, requestedName: string, source: string, bundle: Bundle, { label, bytes, open, scripts = [] }: Report) {
+async function send(
+  server: Server,
+  requestedName: string,
+  source: string,
+  bundle: Bundle,
+  { label, bytes, open, scripts = [] }: Report
+) {
   const name = await chooseName(server, requestedName, source)
   const started = performance.now()
   const stop = spinner(`Deploying ${name}`)
-  const result = await call<Deployed>(server, 'PUT', `/__deploy/${encodeURIComponent(name)}`, bundle).finally(stop)
+  const result = await call<Deployed>(
+    server,
+    'PUT',
+    `/__deploy/${encodeURIComponent(name)}`,
+    bundle
+  ).finally(stop)
   setOrigin(server, name, source)
 
   const seconds = ((performance.now() - started) / 1000).toFixed(2)
@@ -221,7 +260,7 @@ async function send(server: Server, requestedName: string, source: string, bundl
   console.log('')
   console.log(`  🐪 ${color('1;32', 'Deployed!')}  ${color(1, name)} ${dim(`v${result.version}`)}`)
   console.log(
-    `     ${dim(`${label} · ${count} ${count === 1 ? 'file' : 'files'} · ${(bytes / 1024).toFixed(1)}KB · in`)} ${color('1;33', `${seconds}s`)}`,
+    `     ${dim(`${label} · ${count} ${count === 1 ? 'file' : 'files'} · ${(bytes / 1024).toFixed(1)}KB · in`)} ${color('1;33', `${seconds}s`)}`
   )
   // With CGI it is not obvious which file to open, so show what was sent
   if (bundle.cgi) console.log(['', ...listing(bundle.files, scripts)].join('\n'))
@@ -230,7 +269,9 @@ async function send(server: Server, requestedName: string, source: string, bundl
   console.log('')
   if (result.notice) console.log(`  ${dim(result.notice)}\n`)
   if (result.error) {
-    console.error(`  ${color('1;31', '× Deployed, but the app failed to load:')}\n    ${result.error.split('\n').join('\n    ')}`)
+    console.error(
+      `  ${color('1;31', '× Deployed, but the app failed to load:')}\n    ${result.error.split('\n').join('\n    ')}`
+    )
     process.exitCode = 1
     return
   }

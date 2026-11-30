@@ -18,7 +18,9 @@ import PSGI_PL from './psgi.pl'
 type Files = Record<string, Uint8Array>
 
 /** The files that were deployed. Perl sees them under /app. */
-const DEPLOYED: Files = Object.fromEntries(Object.entries(app.files).map(([path, base64]) => [path, Uint8Array.fromBase64(base64)]))
+const DEPLOYED: Files = Object.fromEntries(
+  Object.entries(app.files).map(([path, base64]) => [path, Uint8Array.fromBase64(base64)])
+)
 
 // How much Perl may execute for one request. The package default is meant for short snippets
 const FUEL = 2e9
@@ -38,18 +40,29 @@ function startPerl(files: Files, writable: boolean): Perl {
  * Runs one request in Perl. A Perl `die` becomes a 500 response and the interpreter stays usable.
  * If Wasm itself fails (out of fuel, for example), this throws and the interpreter must be thrown away.
  */
-async function handle(perl: Perl, request: Request, scriptName?: string, pathInfo?: string): Promise<Response> {
+async function handle(
+  perl: Perl,
+  request: Request,
+  scriptName?: string,
+  pathInfo?: string
+): Promise<Response> {
   const { psgi, body } = await toPsgi(request, request.headers.get(BASE_HEADER) ?? '')
   delete psgi.headers[BASE_HEADER]
-  if (scriptName !== undefined) Object.assign(psgi, { script_name: psgi.script_name + scriptName, path: pathInfo })
-  const result = perl.evaluate(`PerlDeploy::handle(${perlString(JSON.stringify(psgi))}, "${body.toHex()}")`)
+  if (scriptName !== undefined)
+    Object.assign(psgi, { script_name: psgi.script_name + scriptName, path: pathInfo })
+  const result = perl.evaluate(
+    `PerlDeploy::handle(${perlString(JSON.stringify(psgi))}, "${body.toHex()}")`
+  )
   return withOutput(result.ok ? toResponse(result.value) : errorResponse(result.error), result)
 }
 
 /** Loads the app without calling it. The server asks for this right after a deploy. */
 function check(perl: Perl): Response {
   const result = perl.evaluate('PerlDeploy::load()')
-  return withOutput(result.ok ? new Response(null, { status: 204 }) : errorResponse(result.error), result)
+  return withOutput(
+    result.ok ? new Response(null, { status: 204 }) : errorResponse(result.error),
+    result
+  )
 }
 
 /** The server takes the error out of the header and logs it. Visitors only see "Internal Server Error". */
@@ -92,7 +105,9 @@ export class App extends DurableObject<unknown> {
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env)
     // Only what Perl wrote. `deleted` marks a deployed file that Perl removed
-    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS data (path TEXT PRIMARY KEY, body BLOB, deleted INTEGER NOT NULL DEFAULT 0)')
+    ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS data (path TEXT PRIMARY KEY, body BLOB, deleted INTEGER NOT NULL DEFAULT 0)'
+    )
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -118,9 +133,11 @@ export class App extends DurableObject<unknown> {
   /** The deployed files, with what Perl has written so far on top. */
   private files(): Files {
     const files = { ...DEPLOYED }
-    for (const row of this.ctx.storage.sql.exec<{ path: string; body: ArrayBuffer; deleted: number }>(
-      'SELECT path, body, deleted FROM data',
-    )) {
+    for (const row of this.ctx.storage.sql.exec<{
+      path: string
+      body: ArrayBuffer
+      deleted: number
+    }>('SELECT path, body, deleted FROM data')) {
       if (row.deleted) delete files[row.path]
       else files[row.path] = new Uint8Array(row.body)
     }
@@ -136,7 +153,8 @@ export class App extends DurableObject<unknown> {
     }
     for (const path of Object.keys(before)) {
       if (path in after) continue
-      if (path in DEPLOYED) sql.exec('INSERT OR REPLACE INTO data (path, body, deleted) VALUES (?, NULL, 1)', path)
+      if (path in DEPLOYED)
+        sql.exec('INSERT OR REPLACE INTO data (path, body, deleted) VALUES (?, NULL, 1)', path)
       else sql.exec('DELETE FROM data WHERE path = ?', path)
     }
   }

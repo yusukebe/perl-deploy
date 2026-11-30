@@ -5,7 +5,10 @@ declare module '@sandbox-workers/perl' {
   /** A directory of the in-memory file system: name → file or directory. */
   export type PerlDirectory = Map<string, { data: Uint8Array } | { contents: PerlDirectory }>
 
-  export type PerlResult = ({ ok: true; value: string } | { ok: false; error: string }) & { stdout: string; stderr: string }
+  export type PerlResult = ({ ok: true; value: string } | { ok: false; error: string }) & {
+    stdout: string
+    stderr: string
+  }
 
   export type Perl = {
     /** The content of /app. Reflects what Perl wrote, if the mount is writable. */
@@ -15,5 +18,9 @@ declare module '@sandbox-workers/perl' {
   }
 
   /** Starts a Perl interpreter with `files` mounted at /app. `fuel` limits how much each evaluate() may execute. */
-  export function bootPerl(options: { files: Record<string, Uint8Array>; writable: boolean; fuel: number }): Perl
+  export function bootPerl(options: {
+    files: Record<string, Uint8Array>
+    writable: boolean
+    fuel: number
+  }): Perl
 }

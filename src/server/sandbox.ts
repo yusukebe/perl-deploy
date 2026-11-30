@@ -6,16 +6,24 @@ import type { AppMeta, StoredApp } from './app-store'
 import type { Env } from './env'
 
 // Perl modules that CGI apps get for free (CGI.pm and friends, see vendor/README.md).
-const VENDOR = import.meta.glob<string>('../../vendor/perl5/**/*.pm', { query: '?raw', import: 'default', eager: true })
+const VENDOR = import.meta.glob<string>('../../vendor/perl5/**/*.pm', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+})
 
 /**
  * The vendored modules as app files (path → base64). Apps see them under /app/.perl-deploy/lib.
  * The directory starts with a dot, so it is never served over HTTP.
  */
 function vendorFiles(): Record<string, string> {
-  const base64 = (text: string) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(''))
+  const base64 = (text: string) =>
+    btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(''))
   return Object.fromEntries(
-    Object.entries(VENDOR).map(([path, source]) => [path.replace(/^.*\/vendor\/perl5\//, '.perl-deploy/lib/'), base64(source)]),
+    Object.entries(VENDOR).map(([path, source]) => [
+      path.replace(/^.*\/vendor\/perl5\//, '.perl-deploy/lib/'),
+      base64(source),
+    ])
   )
 }
 
@@ -48,7 +56,12 @@ function utcOffset(env: Env): number | null {
  * everything that can change: the deploy (version and time) and the sandbox code. While the ID stays the same,
  * the warm isolate is reused and `getApp` is not called.
  */
-export function loadSandbox(env: Env, name: string, meta: AppMeta, getApp: () => Promise<StoredApp | null>): WorkerStub {
+export function loadSandbox(
+  env: Env,
+  name: string,
+  meta: AppMeta,
+  getApp: () => Promise<StoredApp | null>
+): WorkerStub {
   // A deleted app starts again at version 1, so the version alone is not unique. The deploy time makes it so
   return env.LOADER.get(`${name}:${meta.version}.${meta.deployedAt}:${codeId(env)}`, async () => {
     const app = await getApp()

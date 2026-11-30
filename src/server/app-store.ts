@@ -5,9 +5,21 @@ import type { Bundle, LogEntry } from '../protocol'
 import type { Env } from './env'
 import { codeId, loadSandbox } from './sandbox'
 
-export type AppMeta = { version: number; deployedAt: number; entry: string; cgi: boolean; persist: boolean }
+export type AppMeta = {
+  version: number
+  deployedAt: number
+  entry: string
+  cgi: boolean
+  persist: boolean
+}
 export type StoredApp = AppMeta & { files: Bundle['files'] }
-export type AppSummary = AppMeta & { files: number; bytes: number; hits: number; lastAccessAt: number | null; failing: boolean }
+export type AppSummary = AppMeta & {
+  files: number
+  bytes: number
+  hits: number
+  lastAccessAt: number | null
+  failing: boolean
+}
 
 const MAX_LOGS = 500
 const FACET = 'app'
@@ -21,9 +33,11 @@ export class AppStore extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     // `body` is base64, so binary files (images) can be stored as text
-    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, body TEXT NOT NULL)')
     ctx.storage.sql.exec(
-      'CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, method TEXT, path TEXT, status INTEGER, ms INTEGER, error TEXT, output TEXT)',
+      'CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, body TEXT NOT NULL)'
+    )
+    ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, method TEXT, path TEXT, status INTEGER, ms INTEGER, error TEXT, output TEXT)'
     )
   }
 
@@ -39,7 +53,8 @@ export class AppStore extends DurableObject<Env> {
     }
     this.ctx.storage.transactionSync(() => {
       sql.exec('DELETE FROM files')
-      for (const [path, body] of Object.entries(files)) sql.exec('INSERT INTO files (path, body) VALUES (?, ?)', path, body)
+      for (const [path, body] of Object.entries(files))
+        sql.exec('INSERT INTO files (path, body) VALUES (?, ?)', path, body)
       kv.put('meta', meta)
     })
     return meta
@@ -53,7 +68,9 @@ export class AppStore extends DurableObject<Env> {
     const meta = this.meta()
     if (!meta) return null
     const files: Bundle['files'] = {}
-    for (const { path, body } of this.ctx.storage.sql.exec<{ path: string; body: string }>('SELECT path, body FROM files'))
+    for (const { path, body } of this.ctx.storage.sql.exec<{ path: string; body: string }>(
+      'SELECT path, body FROM files'
+    ))
       files[path] = body
     return { ...meta, files }
   }
@@ -102,16 +119,22 @@ export class AppStore extends DurableObject<Env> {
       status,
       ms,
       error,
-      output,
+      output
     )
     sql.exec('DELETE FROM logs WHERE id <= (SELECT MAX(id) FROM logs) - ?', MAX_LOGS)
-    kv.put('stats', { hits: (kv.get<{ hits: number }>('stats')?.hits ?? 0) + 1, lastAccessAt: Date.now() })
+    kv.put('stats', {
+      hits: (kv.get<{ hits: number }>('stats')?.hits ?? 0) + 1,
+      lastAccessAt: Date.now(),
+    })
   }
 
   /** Log entries, oldest first: those after the ID `after`, or the latest ones. */
   logs(after?: number): LogEntry[] {
     const sql = this.ctx.storage.sql
-    if (after !== undefined) return sql.exec<LogEntry>('SELECT * FROM logs WHERE id > ? ORDER BY id LIMIT 100', after).toArray()
+    if (after !== undefined)
+      return sql
+        .exec<LogEntry>('SELECT * FROM logs WHERE id > ? ORDER BY id LIMIT 100', after)
+        .toArray()
     return sql.exec<LogEntry>('SELECT * FROM logs ORDER BY id DESC LIMIT 100').toArray().reverse()
   }
 
@@ -122,10 +145,21 @@ export class AppStore extends DurableObject<Env> {
     const stats = kv.get<{ hits: number; lastAccessAt: number }>('stats')
     // `length(body) * 3 / 4` is the size of the base64 decoded, give or take two bytes per file
     const { files, bytes } = sql
-      .exec<{ files: number; bytes: number }>('SELECT COUNT(*) AS files, COALESCE(SUM(length(body) * 3 / 4), 0) AS bytes FROM files')
+      .exec<{ files: number; bytes: number }>(
+        'SELECT COUNT(*) AS files, COALESCE(SUM(length(body) * 3 / 4), 0) AS bytes FROM files'
+      )
       .one()
-    const errors = sql.exec('SELECT 1 FROM logs WHERE error IS NOT NULL AND at >= ? LIMIT 1', meta.deployedAt).toArray()
-    return { ...meta, files, bytes, hits: stats?.hits ?? 0, lastAccessAt: stats?.lastAccessAt ?? null, failing: errors.length > 0 }
+    const errors = sql
+      .exec('SELECT 1 FROM logs WHERE error IS NOT NULL AND at >= ? LIMIT 1', meta.deployedAt)
+      .toArray()
+    return {
+      ...meta,
+      files,
+      bytes,
+      hits: stats?.hits ?? 0,
+      lastAccessAt: stats?.lastAccessAt ?? null,
+      failing: errors.length > 0,
+    }
   }
 
   /** Deletes the app, its logs and everything Perl wrote. */

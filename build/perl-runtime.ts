@@ -121,13 +121,22 @@ export function patchPerlRuntime(): Plugin {
     // The runtime imports Perl (engine.wasm) and its standard library (stdlib.bin) as modules of the Worker.
     // The server provides both when it loads the sandbox, so they stay outside the bundle...
     resolveId(source) {
-      if (/^\.\/(engine\.wasm|stdlib\.bin|app\.json)$/.test(source)) return { id: source, external: 'absolute' }
+      if (/^\.\/(engine\.wasm|stdlib\.bin|app\.json)$/.test(source))
+        return { id: source, external: 'absolute' }
     },
     // ...and are copied next to it. The server needs the bytes of the Wasm file, not a compiled module,
     // hence the name engine.bin
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'engine.bin', source: readFileSync(`${PACKAGE}/engine.wasm`) })
-      this.emitFile({ type: 'asset', fileName: 'stdlib.bin', source: readFileSync(`${PACKAGE}/stdlib.bin`) })
+      this.emitFile({
+        type: 'asset',
+        fileName: 'engine.bin',
+        source: readFileSync(`${PACKAGE}/engine.wasm`),
+      })
+      this.emitFile({
+        type: 'asset',
+        fileName: 'stdlib.bin',
+        source: readFileSync(`${PACKAGE}/stdlib.bin`),
+      })
     },
     transform(code, id) {
       if (!id.endsWith('@sandbox-workers/perl/dist/worker.js')) return
