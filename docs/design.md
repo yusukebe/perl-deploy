@@ -14,7 +14,7 @@ The first prototype did what you would expect on Cloudflare: every app became it
 
 With [Dynamic Workers](https://developers.cloudflare.com/dynamic-workers/), one Worker (the server) starts other Workers at runtime from code and data it already holds. That gives:
 
-- **Fast deploys.** The server stores the files in a Durable Object. Nothing is built or uploaded to Cloudflare.
+- **Small, fast deploys.** What gets deployed is the app, not the runtime: 0.4 KB for a hello world instead of 14.5 MB. The server stores the files in a Durable Object. Nothing is built or uploaded to Cloudflare.
 - **No account for the person deploying.** They talk to the server, not to Cloudflare.
 - **A subdomain and a private file store per app**, handed out by the server.
 
