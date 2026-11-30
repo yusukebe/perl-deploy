@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter perl-deploy-server dev",
-    "build": "pnpm --recursive build",
-    "deploy": "pnpm --filter perl-deploy-server run deploy",
-    "test": "pnpm --recursive build && vp test run",
+    "dev": "vp run perl-deploy-server#dev",
+    "build": "vp run -r build",
+    "deploy": "vp run perl-deploy-server#deploy",
+    "test": "vp run -r build && vp test run",
     "check": "vp check"
   },
   "devDependencies": {

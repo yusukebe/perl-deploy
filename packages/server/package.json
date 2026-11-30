@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vp pack && vp dev",
     "build": "vp pack && vp build",
-    "deploy": "pnpm run build && wrangler deploy"
+    "deploy": "vp run build && wrangler deploy"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.70.2",
