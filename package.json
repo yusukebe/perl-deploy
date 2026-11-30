@@ -1,32 +1,44 @@
 {
   "name": "perl-deploy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Deploy Perl apps in seconds",
   "keywords": [
-    "perl",
-    "psgi",
     "cgi",
+    "cloudflare-workers",
+    "deploy",
     "mojolicious",
-    "deploy"
+    "perl",
+    "psgi"
   ],
   "homepage": "https://perl-deploy.dev",
   "license": "MIT",
   "author": "Yusuke Wada",
-  "type": "module",
   "bin": {
-    "perl-deploy": "bin/deploy.mjs"
+    "perl-deploy": "dist/cli.mjs"
   },
   "files": [
-    "bin/deploy.mjs",
-    "README.md",
-    "LICENSE"
+    "dist/cli.mjs"
   ],
+  "type": "module",
+  "scripts": {
+    "dev": "vp pack && vp dev",
+    "build": "vp pack && vp build",
+    "deploy": "vp pack && vp build && wrangler deploy",
+    "test": "vp pack && vp test run",
+    "check": "vp check",
+    "prepublishOnly": "vp pack"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.70.2",
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "@sandbox-workers/perl": "0.2.0",
+    "@types/node": "^26.6.11",
+    "hono": "^4.13.23",
+    "typescript": "^7.0.2",
+    "vite-plus": "^1.8.0",
+    "wrangler": "^4.169.0"
+  },
   "engines": {
     "node": ">=20"
-  },
-  "scripts": {
-    "test": "node --test",
-    "build:example": "node bin/perldeploy.mjs build examples/hello/app.psgi --name perl-hello",
-    "dev:example": "node bin/perldeploy.mjs dev examples/hello/app.psgi --name perl-hello"
   }
 }

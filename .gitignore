@@ -1,4 +1,5 @@
 node_modules/
-# 旧CLI(perl-deploy-legacy)が作る作業ディレクトリ
-.perl-deploy/
+dist/
+.wrangler/
+.dev.vars
 .DS_Store

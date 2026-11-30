@@ -15,9 +15,11 @@ npx perl-deploy app.psgi
 
 PSGI apps, web frameworks like Mojolicious, and the CGI scripts you wrote in 2001. One command, one URL, nothing to set up.
 
-https://perl-deploy.dev
+Perl runs as WebAssembly on Cloudflare Workers. This repository has both halves: the `perl-deploy` command, and the server it deploys to, which you can [run on your own Cloudflare account](#run-your-own-server).
 
-## PSGI
+## Deploying
+
+### PSGI
 
 Any file that returns a PSGI application.
 
@@ -47,7 +49,7 @@ app->start;
 
 Preview locally with `plackup app.psgi`, as you always have.
 
-## CGI
+### CGI
 
 Point it at a directory of CGI scripts, or at the zip you downloaded.
 
@@ -56,44 +58,125 @@ npx perl-deploy --cgi ./bbs
 npx perl-deploy bbs.zip
 ```
 
-`*.cgi` files run as they are. Files they write (logs, counters, posts) are kept. `.htaccess` files with `deny from all` are respected.
+`*.cgi` files run as they are. Files they write (logs, counters, posts) are kept. `.htaccess` files with `deny from all` are respected. `CGI.pm` is provided.
 
-## Commands
+### Commands
 
 ```
 perl-deploy [app.psgi]          Deploy a PSGI app
 perl-deploy --cgi [directory]   Deploy a directory of CGI scripts
 perl-deploy <file.zip>          Deploy a zip of CGI scripts
-perl-deploy list                List your apps
+perl-deploy list                List the deployed apps
 perl-deploy delete [name]...    Delete apps. Without a name, pick them from a list
 perl-deploy tail [name]         Stream requests, errors and warn output
 ```
 
-| Option | |
-|---|---|
-| `-a, --all` | With `list` or `delete`: include everyone's apps. Admins only (needs a deploy token) |
+| Option              |                                                                       |
+| ------------------- | --------------------------------------------------------------------- |
 | `-n, --name <name>` | App name, which becomes the subdomain. Defaults to the directory name |
-| `-I <dir>` | Bundle a module directory, like `plackup -I` |
-| `-L <dir>` | Bundle modules installed with `cpanm -L <dir>` |
-| `-o, --open` | Open the app in the browser after deploying |
+| `-I <dir>`          | Bundle a module directory, like `plackup -I`                          |
+| `-L <dir>`          | Bundle modules installed with `cpanm -L <dir>`                        |
+| `-o, --open`        | Open the app in the browser after deploying                           |
 
-After a deploy, press `b` to open the app in the browser.
+Run `perl-deploy --help` for everything.
 
-## Guest access
+### Which server
 
-No sign-up and no token. You can deploy up to 3 apps, and only the machine that deployed an app can update or delete it.
+The command deploys to https://perl-deploy.dev, the author's server, unless you tell it otherwise:
 
-This is a limited-time experiment. Guest deploys are open until December 6, 2026 (JST), and all guest apps are deleted after that.
+```
+export PERL_DEPLOY_URL=https://perl-deploy.example.workers.dev
+export PERL_DEPLOY_TOKEN=your-token
+```
 
-An app may also be removed earlier without notice. Once a name is free again, anyone can deploy a different app under it, so do not expect a URL to keep showing the same app.
+or the same in `~/.config/perl-deploy/config.json` as `{ "url": "...", "token": "..." }`.
+
+## Run your own server
+
+You need a Cloudflare account on the Workers Paid plan (Dynamic Workers are not available on the free plan), Node.js and pnpm.
+
+```
+git clone https://github.com/yusukebe/perl-deploy
+cd perl-deploy
+pnpm install
+pnpm run deploy
+pnpm wrangler secret put DEPLOY_TOKEN    # any long random string; the CLI must send it
+```
+
+The deploy prints the URL of your server, like `https://perl-deploy.example.workers.dev`. Give it to the CLI together with the token (see [Which server](#which-server)), and deploy:
+
+```
+npx perl-deploy app.psgi
+#  ➜  https://perl-deploy.example.workers.dev/~hello/
+```
+
+### Custom domain
+
+With a domain of your own on Cloudflare, each app gets a subdomain: `https://hello.example.com/`. In `wrangler.jsonc`, set `BASE_DOMAIN` and the two routes that are commented out there, add a proxied DNS record for `*.example.com`, and deploy again.
+
+### Settings
+
+All in `wrangler.jsonc`, except the token.
+
+| Name           |                                                                  |
+| -------------- | ---------------------------------------------------------------- |
+| `DEPLOY_TOKEN` | Secret. Whoever has it can deploy, list and delete apps          |
+| `BASE_DOMAIN`  | Serve apps at `<name>.<BASE_DOMAIN>`. Without it, at `/~<name>/` |
+| `UTC_OFFSET`   | Time zone of Perl's `localtime`, like `+09:00`. Without it, UTC  |
+
+## How it works
+
+```
+perl-deploy  ──PUT files──▶  server (a Worker)
+   CLI                         │  keeps the files in a Durable Object per app
+                               ▼
+                             sandbox (a Dynamic Worker per app)
+                               Perl (Wasm) with the files mounted at /app
+```
+
+- **Perl** is [goccy/perl-wasm](https://github.com/goccy/perl-wasm), as packaged by [`@sandbox-workers/perl`](https://github.com/syumai/sandbox-workers). That package is made for running short snippets, so a few limits are patched at build time (`build/perl-runtime.ts`).
+- **A request** is turned into a PSGI environment in JavaScript and passed to Perl, and the PSGI response comes back the same way (`src/sandbox/`).
+- **Apps that only read their files** run in parallel and keep Perl warm, so the app and its framework are loaded once.
+- **Apps that write files** (all CGI apps, or `"persist": true`) run inside a Durable Object, one request at a time, each with a fresh Perl. What they write is stored in that object's SQLite. No `flock` needed.
+- **CGI scripts** are wrapped into a PSGI app by a small adapter (`src/sandbox/cgi.pl`).
+
+### Layout
+
+| Path                    |                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------- |
+| `src/cli/`              | The `perl-deploy` command, published to npm                                     |
+| `src/server/`           | The Worker: the deploy API, and routing requests to apps                        |
+| `src/sandbox/`          | What runs next to Perl inside each app's Dynamic Worker, in TypeScript and Perl |
+| `src/protocol.ts`       | The types and names the three share                                             |
+| `build/perl-runtime.ts` | The build-time patch for the Perl runtime                                       |
+| `vendor/`               | Perl modules given to CGI apps (CGI.pm)                                         |
+
+## Development
+
+Built with [Vite+](https://viteplus.dev).
+
+```
+cp .dev.vars.example .dev.vars   # DEPLOY_TOKEN=dev-token
+pnpm dev                         # the server on http://localhost:5173
+pnpm test                        # deploys real apps to a local server; needs perl
+pnpm check                       # format, lint and types
+```
+
+```
+PERL_DEPLOY_URL=http://localhost:5173 PERL_DEPLOY_TOKEN=dev-token node dist/cli.mjs examples/hello/app.psgi
+#  ➜  http://hello.localhost:5173/
+```
+
+`pnpm dev` builds the CLI and the sandbox first (`vp pack`). Restart it after changing `src/sandbox/`.
 
 ## Limits
 
 - Pure-Perl modules only. XS modules cannot be bundled.
 - Apps cannot make outbound network requests.
 - Streaming and delayed PSGI responses are not supported.
-- Times are in Japan Standard Time.
+- Request bodies up to 1 MB, responses up to about 3 MB, an app up to 8 MB.
+- Apps that write files handle a few requests per second.
 
 ## License
 
-MIT
+MIT. Perl and the modules in `vendor/` come with their own licenses; see `vendor/README.md` and the notices in `@sandbox-workers/perl`.
