@@ -1,0 +1,39 @@
+name: release
+
+# Pushing a tag like v0.2.0 stages packages/cli on npm as perl-deploy.
+# "Staged" means it is uploaded but not published yet: a maintainer approves it on npmjs.com (with 2FA).
+# There is no npm token: the workflow proves who it is with OIDC (npm "trusted publishing").
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    name: publish-to-npm
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: 'https://registry.npmjs.org'
+      - run: pnpm install --frozen-lockfile
+      - run: npm install -g npm@11.17.0
+      - name: Check that the tag matches the version in package.json
+        working-directory: packages/cli
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      # prepublishOnly builds dist/cli.mjs and copies README.md and LICENSE from the repository root
+      - name: Publish to npm
+        working-directory: packages/cli
+        run: npm stage publish --provenance --access public
