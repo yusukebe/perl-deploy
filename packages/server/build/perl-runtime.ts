@@ -113,7 +113,7 @@ export function bootPerl({ files, writable = false, fuel }) {
 }
 `
 
-const PACKAGE = 'node_modules/@sandbox-workers/perl/dist'
+const PACKAGE = 'node_modules/@sandbox-workers/perl/dist' // relative to packages/server, where `vp pack` runs
 
 export function patchPerlRuntime(): Plugin {
   return {

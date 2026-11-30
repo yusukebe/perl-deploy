@@ -1,0 +1,34 @@
+{
+  "name": "perl-deploy",
+  "version": "0.2.0",
+  "description": "Deploy Perl apps in seconds",
+  "keywords": [
+    "cgi",
+    "cloudflare-workers",
+    "deploy",
+    "mojolicious",
+    "perl",
+    "psgi"
+  ],
+  "homepage": "https://perl-deploy.dev",
+  "license": "MIT",
+  "author": "Yusuke Wada",
+  "bin": {
+    "perl-deploy": "dist/cli.mjs"
+  },
+  "files": [
+    "dist/cli.mjs"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "vp pack",
+    "prepublishOnly": "vp pack && cp ../../README.md ../../LICENSE ."
+  },
+  "devDependencies": {
+    "perl-deploy-server": "workspace:*",
+    "vite-plus": "^1.8.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

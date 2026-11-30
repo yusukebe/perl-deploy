@@ -15,7 +15,7 @@ npx perl-deploy app.psgi
 
 PSGI apps, web frameworks like Mojolicious, and the CGI scripts you wrote in 2001. One command, one URL, nothing to set up.
 
-Perl runs as WebAssembly on Cloudflare Workers. This repository has both halves: the `perl-deploy` command, and the server it deploys to, which you can [run on your own Cloudflare account](#run-your-own-server).
+Perl runs as WebAssembly on Cloudflare Workers. This repository has both halves: the `perl-deploy` command (`packages/cli`), and the server it deploys to (`packages/server`), which you can [run on your own Cloudflare account](#run-your-own-server).
 
 ## Deploying
 
@@ -100,7 +100,7 @@ git clone https://github.com/yusukebe/perl-deploy
 cd perl-deploy
 pnpm install
 pnpm run deploy
-pnpm wrangler secret put DEPLOY_TOKEN    # any long random string; the CLI must send it
+pnpm --filter perl-deploy-server exec wrangler secret put DEPLOY_TOKEN   # any long random string
 ```
 
 The deploy prints the URL of your server, like `https://perl-deploy.example.workers.dev`. Give it to the CLI together with the token (see [Which server](#which-server)), and deploy:
@@ -112,11 +112,11 @@ npx perl-deploy app.psgi
 
 ### Custom domain
 
-With a domain of your own on Cloudflare, each app gets a subdomain: `https://hello.example.com/`. In `wrangler.jsonc`, set `BASE_DOMAIN` and the two routes that are commented out there, add a proxied DNS record for `*.example.com`, and deploy again.
+With a domain of your own on Cloudflare, each app gets a subdomain: `https://hello.example.com/`. In `packages/server/wrangler.jsonc`, set `BASE_DOMAIN` and the two routes that are commented out there, add a proxied DNS record for `*.example.com`, and deploy again.
 
 ### Settings
 
-All in `wrangler.jsonc`, except the token.
+All in `packages/server/wrangler.jsonc`, except the token.
 
 | Name           |                                                                  |
 | -------------- | ---------------------------------------------------------------- |
@@ -134,40 +134,42 @@ perl-deploy  ──PUT files──▶  server (a Worker)
                                Perl (Wasm) with the files mounted at /app
 ```
 
-- **Perl** is [goccy/perl-wasm](https://github.com/goccy/perl-wasm), as packaged by [`@sandbox-workers/perl`](https://github.com/syumai/sandbox-workers). That package is made for running short snippets, so a few limits are patched at build time (`build/perl-runtime.ts`).
-- **A request** is turned into a PSGI environment in JavaScript and passed to Perl, and the PSGI response comes back the same way (`src/sandbox/`).
+- **Perl** is [goccy/perl-wasm](https://github.com/goccy/perl-wasm), as packaged by [`@sandbox-workers/perl`](https://github.com/syumai/sandbox-workers). That package is made for running short snippets, so a few limits are patched at build time (`packages/server/build/perl-runtime.ts`).
+- **A request** is turned into a PSGI environment in JavaScript and passed to Perl, and the PSGI response comes back the same way (`packages/server/src/sandbox/`).
 - **Apps that only read their files** run in parallel and keep Perl warm, so the app and its framework are loaded once.
 - **Apps that write files** (all CGI apps, or `"persist": true`) run inside a Durable Object, one request at a time, each with a fresh Perl. What they write is stored in that object's SQLite. No `flock` needed.
-- **CGI scripts** are wrapped into a PSGI app by a small adapter (`src/sandbox/cgi.pl`).
+- **CGI scripts** are wrapped into a PSGI app by a small adapter (`cgi.pl`).
 
 ### Layout
 
-| Path                    |                                                                                 |
-| ----------------------- | ------------------------------------------------------------------------------- |
-| `src/cli/`              | The `perl-deploy` command, published to npm                                     |
-| `src/server/`           | The Worker: the deploy API, and routing requests to apps                        |
-| `src/sandbox/`          | What runs next to Perl inside each app's Dynamic Worker, in TypeScript and Perl |
-| `src/protocol.ts`       | The types and names the three share                                             |
-| `build/perl-runtime.ts` | The build-time patch for the Perl runtime                                       |
-| `vendor/`               | Perl modules given to CGI apps (CGI.pm)                                         |
+```
+packages/
+  cli/                the perl-deploy command, published to npm
+  server/             the Worker you deploy to Cloudflare
+    src/              the deploy API, and routing requests to apps
+    src/sandbox/      what runs next to Perl inside each app's Dynamic Worker (TypeScript and Perl)
+    src/protocol.ts   the types and names the CLI, the server and the sandbox share
+    build/            the build-time patch for the Perl runtime
+    vendor/           Perl modules given to CGI apps (CGI.pm)
+```
 
 ## Development
 
 Built with [Vite+](https://viteplus.dev).
 
 ```
-cp .dev.vars.example .dev.vars   # DEPLOY_TOKEN=dev-token
-pnpm dev                         # the server on http://localhost:5173
-pnpm test                        # deploys real apps to a local server; needs perl
-pnpm check                       # format, lint and types
+cp packages/server/.dev.vars.example packages/server/.dev.vars   # DEPLOY_TOKEN=dev-token
+pnpm dev      # the server on http://localhost:5173
+pnpm test     # deploys real apps to a local server; needs perl
+pnpm check    # format, lint and types
 ```
 
 ```
-PERL_DEPLOY_URL=http://localhost:5173 PERL_DEPLOY_TOKEN=dev-token node dist/cli.mjs examples/hello/app.psgi
+PERL_DEPLOY_URL=http://localhost:5173 PERL_DEPLOY_TOKEN=dev-token node packages/cli/dist/cli.mjs examples/hello/app.psgi
 #  ➜  http://hello.localhost:5173/
 ```
 
-`pnpm dev` builds the CLI and the sandbox first (`vp pack`). Restart it after changing `src/sandbox/`.
+`pnpm dev` builds the sandbox first (`vp pack`). Restart it after changing `packages/server/src/sandbox/`.
 
 ## Limits
 
@@ -179,4 +181,4 @@ PERL_DEPLOY_URL=http://localhost:5173 PERL_DEPLOY_TOKEN=dev-token node dist/cli.
 
 ## License
 
-MIT. Perl and the modules in `vendor/` come with their own licenses; see `vendor/README.md` and the notices in `@sandbox-workers/perl`.
+MIT. Perl and the modules in `vendor/` come with their own licenses; see `packages/server/vendor/README.md` and the notices in `@sandbox-workers/perl`.

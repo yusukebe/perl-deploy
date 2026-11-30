@@ -3,3 +3,6 @@ dist/
 .wrangler/
 .dev.vars
 .DS_Store
+# copied from the repository root when the CLI is published
+packages/cli/README.md
+packages/cli/LICENSE

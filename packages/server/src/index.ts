@@ -18,10 +18,10 @@ import {
   ERROR_HEADER,
   NAME_PATTERN,
   OUTPUT_HEADER,
-} from '../protocol'
+} from './protocol'
 import { type AppMeta, STALE } from './app-store'
 import type { Env } from './env'
-import { codeId, loadSandbox } from './sandbox'
+import { codeId, loadSandbox } from './loader'
 
 export { AppStore } from './app-store'
 export { Registry } from './registry'

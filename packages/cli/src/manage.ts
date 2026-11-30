@@ -1,6 +1,6 @@
 // `perl-deploy list`, `perl-deploy delete` and `perl-deploy tail`.
 import { basename } from 'node:path'
-import type { AppInfo, LogEntry } from '../protocol'
+import type { AppInfo, LogEntry } from 'perl-deploy-server/protocol'
 import { loadAppConfig } from './collect'
 import { type Server, call, setOrigin } from './server'
 import { NG, OK, ago, ask, banner, color, dim } from './terminal'

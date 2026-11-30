@@ -1,4 +1,4 @@
-// What the three parts say to each other.
+// What the CLI, the server and the sandbox say to each other.
 //
 //   CLI  ──HTTP──▶  server  ──fetch──▶  sandbox (a Dynamic Worker with Perl and one app)
 

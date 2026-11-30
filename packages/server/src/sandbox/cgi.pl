@@ -1,5 +1,5 @@
 # Runs a CGI script as a PSGI app (the same job as CGI::Emulate::PSGI).
-# Which script to run comes in SCRIPT_NAME; src/sandbox/cgi.ts decides that before Perl is called.
+# Which script to run comes in SCRIPT_NAME; sandbox/cgi.ts decides that before Perl is called.
 # Every request gets a fresh interpreter, so the script is simply run with `do`.
 package PerlDeploy::CGI;
 use strict;

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// The `perl-deploy` command. It collects the files of an app and sends them to the server (src/server/).
+// The `perl-deploy` command. It collects the files of an app and sends them to the server (packages/server).
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { version } from '../../package.json'
+import { version } from '../package.json'
 import type { ModuleDir } from './collect'
 import { deployCgi, deployPsgi } from './deploy'
 import { list, pickApps, remove, tail } from './manage'

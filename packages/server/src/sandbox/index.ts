@@ -1,6 +1,6 @@
 // The sandbox: the code that runs one deployed app.
 //
-// The server (src/server/) loads this file into a Dynamic Worker, together with Perl (a Wasm module),
+// The server (src/loader.ts) loads this file into a Dynamic Worker, together with Perl (a Wasm module),
 // Perl's standard library and the files of the app (app.json). There is one such Worker per app.
 //
 //   default  for apps that only read their files. Perl starts once and stays warm between requests
