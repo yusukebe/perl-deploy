@@ -1,0 +1,82 @@
+// End to end: start the server locally, then deploy to it with the CLI (dist/cli.mjs, built by `vp pack`).
+// Needs `perl` on the PATH, because the CLI loads the app once to find its dependencies.
+import { execFile } from 'node:child_process'
+import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { createServer, type ViteDevServer } from 'vite-plus'
+import { afterAll, beforeAll, expect, test } from 'vite-plus/test'
+
+let server: ViteDevServer
+let url: string
+
+// The server runs inside this process, so the CLI must not block it: no execFileSync
+async function cli(...args: string[]): Promise<string> {
+  const env = { ...process.env, PERL_DEPLOY_URL: url, PERL_DEPLOY_TOKEN: 'dev-token', CI: '1' }
+  const { stdout } = await promisify(execFile)('node', ['dist/cli.mjs', ...args], { env })
+  return stdout
+}
+/** Requests an app at its path-style URL. */
+const get = (name: string, path: string, init?: RequestInit) => fetch(`${url}/~${name}${path}`, init)
+
+beforeAll(async () => {
+  if (!existsSync('.dev.vars')) copyFileSync('.dev.vars.example', '.dev.vars')
+  server = await createServer({ server: { port: 0 }, logLevel: 'error' })
+  await server.listen()
+  url = server.resolvedUrls!.local[0].replace(/\/$/, '')
+})
+afterAll(() => server?.close())
+
+test('deploys a PSGI app, lists it and deletes it', async () => {
+  expect(await cli('examples/hello/app.psgi', '--name', 'hello')).toContain('Deployed!')
+
+  const response = await get('hello', '/a%20b?x=1', { method: 'POST', body: 'hello!' })
+  expect(response.status).toBe(200)
+  const text = await response.text()
+  expect(text).toContain('Path: /a b')
+  expect(text).toContain('Query: x=1')
+  expect(text).toContain('Body bytes: 6')
+
+  expect(await cli('list')).toMatch(/hello\s+v1/)
+  expect(await cli('delete', 'hello', '--yes')).toContain('Deleted hello')
+  expect((await get('hello', '/')).status).toBe(404)
+})
+
+test('a CGI app keeps the files it writes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'perl-deploy-test-'))
+  writeFileSync(
+    join(dir, 'counter.cgi'),
+    `#!/usr/bin/perl
+open my $in, '<', 'count.dat'; my $count = <$in> // 0; close $in;
+open my $out, '>', 'count.dat' or die $!; print $out ++$count; close $out;
+print "Content-Type: text/plain\\n\\n$count";
+`,
+  )
+  writeFileSync(join(dir, 'count.dat'), '41')
+  expect(await cli('--cgi', dir, '--name', 'counter')).toContain('counter.cgi')
+
+  expect(await (await get('counter', '/counter.cgi')).text()).toBe('42')
+  expect(await (await get('counter', '/counter.cgi')).text()).toBe('43')
+  expect(await (await get('counter', '/count.dat')).text()).toBe('43')
+  await cli('delete', 'counter', '--yes')
+})
+
+test('a Perl error becomes a 500, and the message goes to the log, not to the visitor', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'perl-deploy-test-'))
+  writeFileSync(join(dir, 'app.psgi'), `sub { die "secret detail\\n" }`)
+  await cli(join(dir, 'app.psgi'), '--name', 'broken')
+
+  const response = await get('broken', '/')
+  expect(response.status).toBe(500)
+  expect(await response.text()).toBe('Internal Server Error')
+
+  const logs = await fetch(`${url}/__logs/broken`, { headers: { authorization: 'Bearer dev-token' } })
+  const { entries } = (await logs.json()) as { entries: { error: string | null }[] }
+  expect(entries.at(-1)?.error).toBe('secret detail')
+  await cli('delete', 'broken', '--yes')
+})
+
+test('the API refuses requests without the deploy token', async () => {
+  expect((await fetch(`${url}/__apps`)).status).toBe(401)
+})

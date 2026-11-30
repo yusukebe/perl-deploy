@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "perl-deploy",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2026-11-01",
+  // Dynamic Workers: one sandbox per deployed app
+  "worker_loaders": [{ "binding": "LOADER" }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "APPS", "class_name": "AppStore" },
+      { "name": "REGISTRY", "class_name": "Registry" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AppStore"] },
+    { "tag": "v2", "new_sqlite_classes": ["Registry"] },
+  ],
+  "vars": {
+    // Uncomment to serve apps at https://<name>.example.com/ (see "Custom domain" in README.md).
+    // Without it, apps are served at https://<this worker>/~<name>/
+    // "BASE_DOMAIN": "example.com",
+    // The time zone of Perl's localtime(). UTC without it
+    // "UTC_OFFSET": "+09:00"
+  },
+  // "routes": [
+  //   { "pattern": "example.com", "custom_domain": true },
+  //   { "pattern": "*.example.com/*", "zone_name": "example.com" }
+  // ]
+}
