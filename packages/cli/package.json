@@ -13,6 +13,11 @@
   "homepage": "https://perl-deploy.dev",
   "license": "MIT",
   "author": "Yusuke Wada",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yusukebe/perl-deploy.git",
+    "directory": "packages/cli"
+  },
   "bin": {
     "perl-deploy": "dist/cli.mjs"
   },

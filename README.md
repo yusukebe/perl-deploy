@@ -175,6 +175,16 @@ PERL_DEPLOY_URL=http://localhost:5173 PERL_DEPLOY_TOKEN=dev-token node packages/
 
 `pnpm dev` builds the sandbox first (`vp pack`). Restart it after changing `packages/server/src/sandbox/`.
 
+### Releasing the CLI
+
+Set the version in `packages/cli/package.json`, merge, and push a tag with the same number:
+
+```
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The `release` workflow stages the package on npm. It is published once a maintainer approves it on npmjs.com.
+
 ## Limits
 
 - Pure-Perl modules only. XS modules cannot be bundled.
