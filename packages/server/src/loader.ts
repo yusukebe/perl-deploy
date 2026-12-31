@@ -1,8 +1,8 @@
 // Loads the sandbox (src/sandbox/) for one app as a Dynamic Worker.
 import { encodeBase64 } from 'hono/utils/encode'
-import engine from '../dist/engine.bin'
+import { modulesFor } from '@sandbox-engines/cloudflare/dynamic-workers'
+import { bundle as perl } from '@sandbox-engines/perl/bundle'
 import sandboxJs from '../dist/sandbox.js?raw'
-import stdlib from '../dist/stdlib.bin'
 import type { AppMeta, StoredApp } from './app-store'
 import type { Env } from './env'
 
@@ -33,7 +33,8 @@ function hash(text: string): string {
   return (h >>> 0).toString(16)
 }
 
-const SANDBOX_HASH = hash(sandboxJs)
+// The published Perl bundle (including its pinned core) is separate from sandbox.js.
+const SANDBOX_HASH = hash(sandboxJs + perl.version)
 
 /**
  * Identifies the code and settings that every sandbox is started with.
@@ -69,9 +70,8 @@ export function loadSandbox(
       compatibilityDate: '2026-11-01',
       mainModule: 'sandbox.js',
       modules: {
+        ...modulesFor(perl),
         'sandbox.js': sandboxJs,
-        'engine.wasm': { wasm: engine },
-        'stdlib.bin': { data: stdlib },
         'app.json': {
           json: {
             files: app.cgi ? { ...vendorFiles(), ...app.files } : app.files,

@@ -134,13 +134,13 @@ perl-deploy  ──PUT files──▶  server (a Worker)
                                Perl (Wasm) with the files mounted at /app
 ```
 
-- **Perl** is [goccy/perl-wasm](https://github.com/goccy/perl-wasm), as packaged by [`@sandbox-workers/perl`](https://github.com/syumai/sandbox-workers). That package is made for running short snippets, so a few limits are patched at build time (`packages/server/build/perl-runtime.ts`).
+- **Perl** runs on [goccy/perl-wasm](https://github.com/goccy/perl-wasm) through [`@sandbox-engines/perl`](https://www.npmjs.com/package/@sandbox-engines/perl). The server bundles the package's Wasm and standard library unchanged.
 - **A request** is turned into a PSGI environment in JavaScript and passed to Perl, and the PSGI response comes back the same way (`packages/server/src/sandbox/`).
 - **Apps that only read their files** run in parallel and keep Perl warm, so the app and its framework are loaded once.
 - **Apps that write files** (all CGI apps, or `"persist": true`) run inside a Durable Object, one request at a time, each with a fresh Perl. What they write is stored in that object's SQLite. No `flock` needed.
 - **CGI scripts** are wrapped into a PSGI app by a small adapter (`cgi.pl`).
 
-[Design notes](docs/design.md) explains the reasons: why Dynamic Workers, why the runtime is patched, why there are two ways to run an app.
+The [design notes](docs/design.md) explain how Dynamic Workers and the two Perl execution modes work.
 
 ### Layout
 
@@ -151,7 +151,6 @@ packages/
     src/              the deploy API, and routing requests to apps
     src/sandbox/      what runs next to Perl inside each app's Dynamic Worker (TypeScript and Perl)
     src/protocol.ts   the types and names the CLI, the server and the sandbox share
-    build/            the build-time patch for the Perl runtime
     vendor/           Perl modules given to CGI apps (CGI.pm)
     test/             unit tests of the server
 test/                 end to end: starts the server and deploys to it with the CLI
@@ -195,4 +194,4 @@ The `release` workflow stages the package on npm. It is published once a maintai
 
 ## License
 
-MIT. Perl and the modules in `vendor/` come with their own licenses; see `packages/server/vendor/README.md` and the notices in `@sandbox-workers/perl`.
+MIT. Perl and the modules in `vendor/` come with their own licenses. See `packages/server/vendor/README.md` and the notices in `@sandbox-engines/perl`.

@@ -7,7 +7,9 @@
 //   App      for apps that write files (all CGI apps). A Durable Object: requests run one at a time,
 //            each with a fresh Perl, and the files Perl wrote are kept in the object's SQLite
 import { DurableObject } from 'cloudflare:workers'
-import { bootPerl, type Perl, type PerlDirectory } from '@sandbox-workers/perl'
+import { createSandbox, createWorkspace, type Sandbox, type Workspace } from '@sandbox-engines/core'
+import { perl as perlEngine } from '@sandbox-engines/perl'
+import { exclusiveCgiPrelude } from '@sandbox-engines/perl/legacy-cgi'
 import { BASE_HEADER, CHECK_HEADER, ERROR_HEADER, OUTPUT_HEADER } from '../protocol'
 import app from './app.json'
 import { routeCgi } from './cgi'
@@ -24,43 +26,65 @@ const DEPLOYED: Files = Object.fromEntries(
 
 // How much Perl may execute for one request. The package default is meant for short snippets
 const FUEL = 2e9
+// Allow individual files up to the CLI's total app size limit.
+const WORKSPACE_OPTIONS = { maxFileBytes: 8 * 1024 * 1024 }
 
 /** A Perl expression that evaluates to the given string. Hex keeps any content safe inside Perl source. */
 const perlString = (text: string) => `pack("H*", "${new TextEncoder().encode(text).toHex()}")`
 
-function startPerl(files: Files, writable: boolean): Perl {
-  const perl = bootPerl({ files, writable, fuel: FUEL })
+async function startPerl(workspace?: Workspace): Promise<Sandbox> {
+  const perl = await createSandbox(perlEngine, {
+    mounts: { '/app': workspace ?? { readonly: true, files: DEPLOYED } },
+    limits: {
+      fuel: FUEL,
+      codeBytes: 4 * 1024 * 1024,
+      outputBytes: 8 * 1024 * 1024,
+      outputChunks: 100_000,
+      resultBytes: 8 * 1024 * 1024,
+      interpreterResponseBytes: 32 * 1024 * 1024,
+    },
+  })
   const options = JSON.stringify({ entry: app.entry, cgi: app.cgi, utc_offset: app.utcOffset })
-  const started = perl.evaluate(`${PSGI_PL}\n${CGI_PL}\nPerlDeploy::start(${perlString(options)})`)
-  if (!started.ok) throw new Error(started.error)
+  const prelude = workspace ? exclusiveCgiPrelude + ';\n' : ''
+  const started = await perl.evaluate(
+    `${prelude}${PSGI_PL}\n${CGI_PL}\nPerlDeploy::start(${perlString(options)})`
+  )
+  if (!started.ok) {
+    perl.close()
+    throw new Error(started.error.message)
+  }
   return perl
 }
+
+const readRequest = (request: Request) => toPsgi(request, request.headers.get(BASE_HEADER) ?? '')
 
 /**
  * Runs one request in Perl. A Perl `die` becomes a 500 response and the interpreter stays usable.
  * If Wasm itself fails (out of fuel, for example), this throws and the interpreter must be thrown away.
  */
 async function handle(
-  perl: Perl,
-  request: Request,
+  perl: Sandbox,
+  { psgi, body }: Awaited<ReturnType<typeof toPsgi>>,
   scriptName?: string,
   pathInfo?: string
 ): Promise<Response> {
-  const { psgi, body } = await toPsgi(request, request.headers.get(BASE_HEADER) ?? '')
   delete psgi.headers[BASE_HEADER]
   if (scriptName !== undefined)
     Object.assign(psgi, { script_name: psgi.script_name + scriptName, path: pathInfo })
-  const result = perl.evaluate(
+  const result = await perl.evaluate(
     `PerlDeploy::handle(${perlString(JSON.stringify(psgi))}, "${body.toHex()}")`
   )
-  return withOutput(result.ok ? toResponse(result.value) : errorResponse(result.error), result)
+  return withOutput(
+    result.ok ? toResponse(String(result.value)) : errorResponse(result.error.message),
+    result
+  )
 }
 
 /** Loads the app without calling it. The server asks for this right after a deploy. */
-function check(perl: Perl): Response {
-  const result = perl.evaluate('PerlDeploy::load()')
+async function check(perl: Sandbox): Promise<Response> {
+  const result = await perl.evaluate('PerlDeploy::load()')
   return withOutput(
-    result.ok ? new Response(null, { status: 204 }) : errorResponse(result.error),
+    result.ok ? new Response(null, { status: 204 }) : errorResponse(result.error.message),
     result
   )
 }
@@ -84,14 +108,15 @@ function failure(error: unknown): Response {
   return errorResponse(error instanceof Error ? error.message : error)
 }
 
-let warm: Perl | undefined
+let warm: Promise<Sandbox> | undefined
 
 export default {
   async fetch(request: Request): Promise<Response> {
     try {
-      warm ??= startPerl(DEPLOYED, false)
-      if (!request.headers.has(CHECK_HEADER)) return await handle(warm, request)
-      const response = check(warm)
+      warm ??= startPerl()
+      if (!request.headers.has(CHECK_HEADER))
+        return await handle(await warm, await readRequest(request))
+      const response = await check(await warm)
       if (!response.ok) warm = undefined // do not keep a Perl that failed to load the app
       return response
     } catch (error) {
@@ -112,18 +137,25 @@ export class App extends DurableObject<unknown> {
 
   async fetch(request: Request): Promise<Response> {
     try {
-      if (request.headers.has(CHECK_HEADER)) return check(startPerl(DEPLOYED, false))
+      if (request.headers.has(CHECK_HEADER)) {
+        using perl = await startPerl(createWorkspace(this.files(), WORKSPACE_OPTIONS))
+        return await check(perl)
+      }
 
-      const before = this.files()
+      const files = app.cgi ? this.files() : undefined
       let script: { script: string; pathInfo: string } | undefined
-      if (app.cgi) {
-        const route = routeCgi(new URL(request.url).pathname, before)
+      if (files) {
+        const route = routeCgi(new URL(request.url).pathname, files)
         if ('response' in route) return route.response
         script = route
       }
-      const perl = startPerl(before, true)
-      const response = await handle(perl, request, script?.script, script?.pathInfo)
-      this.save(before, flatten(perl.root))
+      const input = await readRequest(request)
+      // A file may have changed while we were reading the request body.
+      const before = files && !request.body ? files : this.files()
+      const workspace = createWorkspace(before, WORKSPACE_OPTIONS)
+      using perl = await startPerl(workspace)
+      const response = await handle(perl, input, script?.script, script?.pathInfo)
+      this.save(before, workspace.files())
       return response
     } catch (error) {
       return failure(error)
@@ -158,15 +190,6 @@ export class App extends DurableObject<unknown> {
       else sql.exec('DELETE FROM data WHERE path = ?', path)
     }
   }
-}
-
-/** The content of /app after Perl ran, as path → bytes. */
-function flatten(dir: PerlDirectory, prefix = '', files: Files = {}): Files {
-  for (const [name, entry] of dir) {
-    if ('contents' in entry) flatten(entry.contents, `${prefix}${name}/`, files)
-    else files[prefix + name] = entry.data
-  }
-  return files
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {

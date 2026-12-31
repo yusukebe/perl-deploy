@@ -5,6 +5,11 @@ allowBuilds:
   esbuild: true
   workerd: true
 
+minimumReleaseAgeExclude:
+  - '@sandbox-engines/cloudflare@0.3.1'
+  - '@sandbox-engines/core@0.3.1'
+  - '@sandbox-engines/perl@0.3.1'
+
 # Make every package that imports `vite` or `vitest` use the ones that ship with Vite+.
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.3.8001

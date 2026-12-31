@@ -28,18 +28,13 @@ A Dynamic Worker per app gives each app its own isolate, so its interpreter can 
 
 In short: **the Wasm sandbox isolates, and the Dynamic Worker is where an app's warm Perl lives.**
 
-## Why the Perl runtime is patched
+## How the server loads Perl
 
-Perl comes from [goccy/perl-wasm](https://github.com/goccy/perl-wasm), packaged for Workers by [`@sandbox-workers/perl`](https://github.com/syumai/sandbox-workers). That package is designed for running short snippets of code through a Service Binding: code up to 64 KiB, results up to 64 KiB, a new interpreter for every call.
+The server imports the Perl bundle from `@sandbox-engines/perl/bundle`. The Cloudflare adapter's `modulesFor(perl)` turns it into the modules the Worker Loader expects, including the Wasm and standard library. The server supplies them alongside `sandbox.js` and `app.json`. Vite maps the sandbox's imports of `@sandbox-engines/core` and `@sandbox-engines/perl` to those module paths.
 
-A web app needs a different shape: megabytes of framework code, HTML responses, and an interpreter that stays. Perl Deploy uses the same Wasm module and the same JavaScript glue, and changes a few things while bundling them (`packages/server/build/perl-runtime.ts`):
+The sandbox calls `createSandbox(perl, options)` to mount the files at `/app` and set limits large enough for hex-encoded HTTP bodies. Apps that write files get a writable mount from `createWorkspace`. Both deploy checks and requests set `maxFileBytes` to 8 MiB to match the CLI's total app size limit. After each request, the Durable Object compares `workspace.files()` with the original files and saves the changes.
 
-- the app's files are mounted at `/app`
-- limits on output are raised
-- `flock`, `chmod` and similar calls succeed instead of crashing, because old CGI scripts call them
-- a `bootPerl()` function starts an interpreter and keeps it for later calls
-
-The patches are string replacements against one pinned version, which is fragile. If upstream grows options for these things, the patches should go.
+Only the Durable Object loads `exclusiveCgiPrelude`. It lets legacy scripts call `flock` and `chmod` without enforcing locks or permissions.
 
 ## Why there are two ways to run an app
 
@@ -76,4 +71,4 @@ The limits in the README are consequences of the above, not policy:
 - no XS modules, because Perl is Wasm
 - no outbound network from apps, because the server runs other people's code and switches it off
 - no streaming responses, because a response is one string coming back from Perl
-- request bodies up to 1 MB and responses up to about 3 MB, because they pass through the interpreter's 64 MiB of memory several times
+- request bodies up to 1 MB and responses up to about 3 MB, because they pass through the interpreter's memory several times

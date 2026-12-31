@@ -13,7 +13,6 @@
   },
   "include": [
     "packages/*/src",
-    "packages/*/build",
     "packages/*/test",
     "packages/*/vite.config.ts",
     "test",
